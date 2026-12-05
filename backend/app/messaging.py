@@ -202,17 +202,22 @@ def _product(contact: dict) -> dict:
     return found[0] if found else {}
 
 
-def link_for(contact: dict) -> str:
-    """Where the message sends the customer: their own cart when the store gave its link (Shopify's
-    abandoned_checkout_url), else the product's page, else the store."""
+def own_link(contact: dict) -> str:
+    """The contact's own link: their cart when the store gave its link (Shopify's abandoned_checkout_url), the sheet's
+    product link (repeat customer offer), else the product's page. "" when there is none."""
     extra = extra_of(contact)
-    for key in ("cart_url", "cart_link", "checkout_url"):
+    for key in ("cart_url", "cart_link", "checkout_url", "product_link"):
         v = extra.get(key)
         url = str((v.get("value") if isinstance(v, dict) else v) or "").strip()
         if url.lower().startswith(("http://", "https://")):
             return _ascii_url(url)
     product = _product(contact)
-    return _ascii_url(f"{STORE_URL}/products/{product['handle']}") if product.get("handle") else STORE_URL
+    return _ascii_url(f"{STORE_URL}/products/{product['handle']}") if product.get("handle") else ""
+
+
+def link_for(contact: dict) -> str:
+    """Where the message sends the customer: own_link, else the store."""
+    return own_link(contact) or STORE_URL
 
 
 # Owner, 27 Oct 2026: the message's link button carries these, so the store's checkout (GoKwik saves a visit's utm_* on
@@ -504,12 +509,18 @@ def campaign_values(contact: dict, msg: dict, offer: dict | None = None, call_id
     name = " ".join(str(contact.get("customer_name") or "").split()).rstrip(" .,")
     name = name if name.lower().endswith(" ji") else f"{name} ji" if name else "ji"
     link = _ascii_url(msg.get("link") or "") if msg.get("link") else ""
+    from .call_types import REPEAT_KEY, call_type_for, spoken_product   # here: call_types reads this module
+    if call_type_for(contact).key == REPEAT_KEY:
+        # Owner, 30 Nov 2026: each customer is offered their own product, so the link is theirs (the campaign's link
+        # only when the row has none and the catalogue does not know the product).
+        link = own_link(contact) or link
     keys = ("line1", "line2", "line3")
     raw = {k: msg.get(k) or "" for k in keys}
     if link and not link.startswith(STORE_URL + "/") and not any("{link}" in v for v in raw.values()):
         # The template's button opens only the store's pages: a link elsewhere (vedicvaibhav.com) goes in the text.
         raw["line3"] = f"{raw['line3']} {{link}}".strip()
-    fill = {"name": name, "link": link, "code": str(offer.get("code") or "").upper(),
+    fill = {"name": name, "link": link, "product": spoken_product(str(contact.get("product") or "")),
+            "code": str(offer.get("code") or "").upper(),
             "discount": " ".join(str(offer.get("max_discount") or "").split())}
     lines = {k: _KEY.sub(lambda m: fill.get(m.group(1), m.group(0)), raw[k]) for k in keys}
     tracked = tracked_link(contact, call_id, link) if link else ""
@@ -1047,7 +1058,7 @@ async def campaign_preview(body: dict) -> dict:
     from .call_types import campaign_message, message_offer   # here: call_types reads this module
     facts = {"whatsapp_message": json.dumps({**(body.get("message") or {}), "on": True}), "offers": body.get("offers") or "[]"}
     msg = campaign_message(facts) or {}
-    values = campaign_values({"customer_name": "Ramesh"}, msg, message_offer(facts))
+    values = campaign_values({"customer_name": "Ramesh", "product": "Rudraksha Bracelet"}, msg, message_offer(facts))
     service = provider_status()
     return {"body": "\n\n".join(values[k] for k in ("line1", "line2", "line3") if values[k]), "image": values["image"],
             "service": service, "waiting": template_missing({"kind": "campaign_message", "params": values}, service["provider"]),

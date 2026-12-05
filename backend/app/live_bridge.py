@@ -1402,7 +1402,7 @@ async def run_call(
                     return False
                 if state.keypad_follow_up:
                     # Their question after pressing 3: the agent answers it, told what it is about.
-                    if main_menu == "invite":   # the campaign's title
+                    if state.call_type.key == "campaign_invite":   # the campaign's title
                         cid = (contact or {}).get("campaign_id")
                         product = str((((db.get_campaign(cid) if cid else None) or {}).get("facts") or {}).get("title") or "")
                     else:
@@ -2698,7 +2698,8 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                             "Then call mark_outcome again."}
                 args = {**args, "verify": "address not confirmed on the call",
                         "notes": ((args.get("notes") or "") + " (customer's yes to the address was not heard)").strip()}
-        if outcome == "already_ordered":
+        if outcome == "already_ordered" and state.call_type.key == "abandoned_cart":
+            # (Cart calls only: on a repeat customer offer it means "I have it already", said in their own words.)
             # Call 135: the agent took the order (payment, address), then recorded already_ordered. Call 137: the
             # customer answered "kya aapne yahi keychain order kar liya hai?" with a price question, the agent moved
             # on to the address, and took the "haan ji" to THAT as "already ordered". Only a yes to the check counts.

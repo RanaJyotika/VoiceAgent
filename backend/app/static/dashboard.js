@@ -488,6 +488,7 @@
   const detailsOf = (c) => {
     const t = (window.currentCallType && window.currentCallType()) || {};
     if (t.key === 'booking_confirmation') return [c.order_id, c.product, xval(c, 'temple'), xval(c, 'puja_date'), c.amount ? `Rs ${c.amount}` : ''];
+    if (t.key === 'repeat_offer') return [xval(c, 'previous_product'), c.product, c.amount ? `Rs ${c.amount}` : ''];
     if (t.key === 'campaign_invite') return [c.notes, ...Object.values(c.extra || {}).map((v) => (v && v.value) || '')].slice(0, 3);
     return [c.order_id, c.product, c.amount ? `Rs ${c.amount}` : '', c.payment_mode];
   };

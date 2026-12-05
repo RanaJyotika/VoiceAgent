@@ -186,9 +186,14 @@ ORDER_CONFIRMED_CLOSE = "ji, aapka order confirm ho gaya hai. dhanyavaad ji."
 # Campaign invites (owner, 3 Nov 2026: awareness and product campaigns too): the campaign's own opening, then 1 for yes
 # (interested: the campaign's WhatsApp message goes), 2 for no, 3 for a question, 0 to hear the question again.
 KEYPAD_KEY = "keypad"
-KEYPAD_TYPES = ("order_confirmation", "abandoned_cart", "campaign_invite")
+# Repeat customer offer (owner, 30 Nov 2026; REPEAT_OFFER below): its keys work as a campaign invite's.
+REPEAT_KEY = "repeat_offer"
+REPEAT_ASK = "kya aap ise lena chahenge?"
+REPEAT_ASK_SAID = "क्या आप इसे लेना चाहेंगे?"
+OFFER_TYPES = ("campaign_invite", REPEAT_KEY)   # one offer, then 1 for yes and 2 for no
+KEYPAD_TYPES = ("order_confirmation", "abandoned_cart", "campaign_invite", REPEAT_KEY)
 # The menu a call type's opening gives (KEYPAD_HEARD).
-KEYPAD_MAIN_MENU = {"order_confirmation": "order", "abandoned_cart": "cart", "campaign_invite": "invite"}
+KEYPAD_MAIN_MENU = {"order_confirmation": "order", "abandoned_cart": "cart", "campaign_invite": "invite", REPEAT_KEY: "invite"}
 # Owner, 3 Nov 2026: "not clear", "looking AI generated": each option its own short sentence, "दबाइए" as a person says it,
 # a comma where a person takes a breath (Bulbul pauses there), and the customer told they may simply say it.
 KEYPAD_ORDER_KEYS = ("इसे कन्फर्म करने के लिए, एक दबाइए। कैंसिल करने के लिए, दो दबाइए। कोई सवाल हो, तो तीन दबाइए। "
@@ -264,20 +269,30 @@ def _invite_question(facts: dict) -> tuple[str, str]:
     return (f"हमारे यहाँ {title} है। {default_ask}" if title else default_ask), default_ask
 
 
+def _offer_question(contact: dict, call_type_key: str, facts: dict | None = None) -> tuple[str, str]:
+    """The offer as the keypad opening says it, and its question alone: a repeat customer offer's from the contact's own
+    row (repeat_offer_line), a campaign invite's from the campaign (_invite_question)."""
+    if call_type_key == REPEAT_KEY:
+        return repeat_offer_line(contact), REPEAT_ASK_SAID
+    return _invite_question(_facts_of(contact, facts))
+
+
 def keypad_invite_yes(contact: dict, voice: str, facts: dict | None = None) -> str:
     """Their yes to a campaign invite: the campaign's WhatsApp message goes after the call when it has one (the owner's
     line, as live_bridge.invite_link_close); else how to book."""
     facts = _facts_of(contact, facts)
     if campaign_message(facts):
         return f"ji, main aapko WhatsApp par link bhej {forms(voice)['rahi']} hoon, aap wahan se order kar sakte hain. dhanyavaad ji."
+    if call_type_for(contact).key == REPEAT_KEY:
+        return f"बहुत अच्छा जी। आप {PRONUNCIATION.get(STORE_NAME, STORE_NAME)} की website पर इसे order कर सकते हैं। धन्यवाद जी।"
     how = str(facts.get("how_to_book") or "").strip() or f"{BUSINESS_NAME} ki website ya app"
     return f"बहुत अच्छा जी। आप {how} पर book कर सकते हैं। धन्यवाद जी।"
 
 
 def keypad_follow_up(contact: dict, call_type_key: str, facts: dict | None = None) -> str:
     """After the agent has answered a key-3 question: the call's question again, with its keys."""
-    if call_type_key == "campaign_invite":
-        _, ask = _invite_question(_facts_of(contact, facts))
+    if call_type_key in OFFER_TYPES:
+        _, ask = _offer_question(contact, call_type_key, facts)
         return f"तो, {ask} हाँ के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए।"
     return KEYPAD_FOLLOW_UP["cart" if call_type_key == "abandoned_cart" else "order"]
 
@@ -309,7 +324,12 @@ def keypad_booked(contact: dict) -> str:
 
 def _product_said(contact: dict) -> str:
     """The product as the greetings say it, in Devanagari where PRONUNCIATION knows the word ("" when none)."""
-    product = spoken_product(str(contact.get("product") or ""))
+    return _said(str(contact.get("product") or ""))
+
+
+def _said(text: str) -> str:
+    """A product name as a greeting says it: spoken_product, then Devanagari where PRONUNCIATION knows the word."""
+    product = spoken_product(text)
     for word, said in PRONUNCIATION.items():   # "Rudraksha" -> "रुद्राक्ष", as the agent's and the store's names
         product = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", said, product, flags=re.IGNORECASE)
     return product
@@ -317,8 +337,8 @@ def _product_said(contact: dict) -> str:
 
 def keypad_body(contact: dict, call_type_key: str, facts: dict | None = None) -> str:
     """The opening after its hello: the order, cart or campaign, and the options. Said again on 0 (order calls)."""
-    if call_type_key == "campaign_invite":
-        offer, _ = _invite_question(_facts_of(contact, facts))
+    if call_type_key in OFFER_TYPES:
+        offer, _ = _offer_question(contact, call_type_key, facts)
         return f"{offer} {KEYPAD_INVITE_KEYS}"
     product = _product_said(contact)
     if call_type_key == "abandoned_cart":
@@ -348,8 +368,8 @@ def keypad_repeat(call_type_key: str, voice: str) -> str:
 def keypad_short(contact: dict, call_type_key: str, facts: dict | None = None) -> str:
     """The opening's question and keys alone (owner, 3 Nov 2026): said again on 0 (cart and invite calls), a wrong key
     or no key."""
-    if call_type_key == "campaign_invite":
-        _, ask = _invite_question(_facts_of(contact, facts))
+    if call_type_key in OFFER_TYPES:
+        _, ask = _offer_question(contact, call_type_key, facts)
         return f"जी, {ask} हाँ के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए। {KEYPAD_SAY_IT}"
     product = _product_said(contact)
     if call_type_key == "abandoned_cart":
@@ -375,7 +395,10 @@ def keypad_cart_close(voice: str, cod: bool, coupon: bool) -> str:
 
 def keypad_rule(call_type_key: str) -> str:
     """The prompt's one rule about keys (only when the options are on)."""
-    if call_type_key == "campaign_invite":
+    if call_type_key == REPEAT_KEY:
+        after = ('After "[keypad 3: question]", answer it from CUSTOMER DETAILS or PRODUCT INFO in one or two short '
+                 'sentences and ask nothing: the system asks the next question.')
+    elif call_type_key == "campaign_invite":
         after = ('After "[keypad 3: question]", answer it from CAMPAIGN DETAILS in one or two short sentences and ask '
                  'nothing: the system asks the next question.')
     elif call_type_key == "abandoned_cart":
@@ -1419,8 +1442,164 @@ CUSTOM_CALL = CallType(
 )
 
 
+# --- repeat customer offer (owner, 30 Nov 2026) ------------------------------------------------------
+# A past customer is offered one more product the team picked for them from what they bought before (a Shiv idol ->
+# a Rudraksha bracelet; a Laxmi Chalisa -> a Laxmi Ganesh idol). The sheet names both, row by row: the agent never
+# picks or guesses a product. A yes is "interested": the campaign's WhatsApp message goes after the call
+# (live_bridge.MESSAGE_RESULTS) with this customer's own product link (messaging.campaign_values).
+
+def repeat_offer_line(contact: dict) -> str:
+    """The offer as the opening says it, in Devanagari: what they bought before, the product and its price, the team's
+    reason (the sheet's "Why it suits them"), then the question."""
+    before = _said(_xv(contact, "previous_product"))
+    product = _said(str(contact.get("product") or "")) or "एक product"
+    price = _rupees_said(contact.get("amount"))
+    pitch = _xv(contact, "pitch").rstrip(" .।")
+    parts = [f"आपने पिछली बार हमसे {before} ऑर्डर किया था।" if before else "आपने पहले भी हमसे ऑर्डर किया था।",
+             f"आपके लिए हमारे पास {product} है{', ' + price + ' का' if price else ''}।"]
+    if pitch:
+        parts.append(f"{pitch}।")
+    parts.append(REPEAT_ASK_SAID)
+    return " ".join(parts)
+
+
+def _repeat_greeting(contact: dict, voice: str) -> str:
+    """The first line (as the cart call's: the store, no agent name), then the offer and its question."""
+    name = re.sub(r"[\s.,;:_\-]+$", "", str(contact.get("customer_name") or "")).strip()
+    speaking = "बोल रही हूँ" if forms(voice)["rahi"] == "rahi" else "बोल रहा हूँ"
+    return (f"नमस्ते {name + ' ' if name else ''}जी। मैं {PRONUNCIATION.get(STORE_NAME, STORE_NAME)} से {speaking}। "
+            f"{repeat_offer_line(contact)}")
+
+
+def _repeat_prompt(contact: dict, voice: str, facts: dict | None = None) -> str:
+    agent_name, _ = persona(voice)
+    facts = facts or {}
+    rahi = forms(voice)["rahi"]
+    message = bool(campaign_message(facts))
+    keypad = keypad_on(contact, facts)
+    product = str(contact.get("product") or "").strip()
+    spoken = spoken_product(product)
+    other = _block("Other details from the sheet:", _other_details(contact, {"previous_product", "pitch", "product_link"}))
+
+    intro = (f"You are {agent_name}, calling for {STORE_NAME}, {BUSINESS_NAME}'s online store for devotional products. "
+             "The customer has bought from us before; the team picked ONE product for them from that. Offer it, warmly and "
+             "honestly: you may give one reason and one offer, then respect the answer. Short turns.")
+
+    details = f"""CUSTOMER DETAILS (the only facts you may give)
+- Customer name: {contact.get('customer_name') or 'MISSING (greet with "hello ji")'}
+- Bought from us before: {_xv(contact, 'previous_product') or 'not given (never name one)'}
+- Product to offer: {product or 'MISSING'}{f' (say it as "{spoken}")' if spoken and spoken != product else ''}
+- Price: {amount_line(contact, 'not given (if asked: "website par price dikh jayega")')}
+- Why it suits them (the team's words): {_xv(contact, 'pitch') or 'not given'}
+- Answers to common questions: {str(facts.get('more_info') or '').strip() or 'none'}
+- Notes: {contact.get('notes') or 'none'}
+{other}""" + _offers_block(facts)
+
+    greeting = keypad_greeting(contact, voice, facts) if keypad else _repeat_greeting(contact, voice)
+    flow = f"""THE USUAL ORDER (short turns; add nothing)
+1. The greeting has been said for you: "{greeting}" A spoken answer to it is their answer to "{REPEAT_ASK}"
+2. Their answer decides the rest: INTERESTED, NOT INTERESTED, they have it already, or a question (QUESTIONS). If they did not catch it or ask who is calling, say it again, shorter, and ask again: "{REPEAT_ASK}"
+{GOODBYE}
+Never end_call with a question unanswered."""
+
+    replies_first = [
+        '- Interested ("haan", "achha hai", "bhej do", "le lenge"): see INTERESTED.',
+        '- Not interested ("nahi chahiye", "interest nahi hai", "abhi nahi"): see NOT INTERESTED.',
+        ('- They have it already ("yeh mere paas hai", "le liya hai"): "achha ji, bahut badhiya. dhanyavaad ji.", '
+         'mark_outcome "already_ordered", end_call.'),
+        ('- They want help to order or pay: "theek hai ji, maine yeh note kar liya hai." Goodbye, mark_outcome '
+         '"needs_help" with their request in notes, end_call.' + (' A request for the link is INTERESTED.' if message else '')),
+        REPLY_WRONG,
+    ]
+    replies_last = [f'- A bare "nahi" to "{REPEAT_ASK}" means not interested: see NOT INTERESTED. Anywhere else: "achha ji, kya?"']
+
+    if message:
+        interested = f"""INTERESTED
+Say only this: "ji, main aapko WhatsApp par link bhej {rahi} hoon, aap wahan se order kar sakte hain. dhanyavaad ji." Then mark_outcome "interested", end_call."""
+        later = ('- "Baad mein dekhenge", "soch ke bataunga": "main link WhatsApp par bhej doon, aap aaram se dekh lijiye?" '
+                 'A yes is INTERESTED, with notes "link for later".')
+    else:
+        interested = f"""INTERESTED
+One short turn: "bahut achha ji. aap {STORE_NAME} ki website par ise order kar sakte hain. dhanyavaad ji." Then mark_outcome "interested", end_call."""
+        later = '- "Baad mein dekhenge", "soch ke bataunga": accept it, no try.'
+
+    not_interested = f"""NOT INTERESTED (one honest try, then accept)
+First ask the reason ONCE, gently: "koi khaas wajah ji?" Skip it when their no already gave one. Then at most ONE try, by the reason, and ask once more "toh kya aap ise lena chahenge?":
+- Price ("mehenga hai", "budget nahi"): an offer from OFFERS, once ("abhi is par <offer> hai"). No offer there: accept, no try.
+- Not sure what it is or what it does: one line from "Why it suits them" or PRODUCT INFO, as belief ("maana jaata hai ki ...").
+{later}
+- Any other reason (does not want it, does not believe in it, has enough): accept, no try.
+A yes: INTERESTED. Otherwise: "achha ji, koi baat nahi. dhanyavaad ji, aapka din shubh ho." mark_outcome "not_interested" with not_interested_reason in their words ("not given" if they would not say), end_call. Never argue, never a second try."""
+
+    questions = f"""QUESTIONS
+Answer from CUSTOMER DETAILS or PRODUCT INFO in one short sentence, then ask again "{REPEAT_ASK}" A benefit asked about: one from "Why it suits them" or PRODUCT INFO, as belief ("maana jaata hai ki ..."). Not there: "iski poori jaankari website par mil jayegi", and put the question in the question field. "Aapko kaise pata?": "ji, aapne pichhli baar humse hi order kiya tha." Never guess a price, benefit or offer."""
+
+    sections = [interested, not_interested, questions, """OFFER RULES (these always hold)
+- Offer only the product in CUSTOMER DETAILS. Never pick or suggest another one yourself.
+- Never promise what it will bring: no "manokamna poori hogi", no "guaranteed", no health, money or family claims. Benefits only as belief.
+- No pressure and no false urgency: no "sirf aaj", "last chance", "stock khatam ho raha hai".
+- No discount, gift or free item unless it is written in OFFERS."""]
+    if str(facts.get("never_say") or "").strip():
+        sections.append("NEVER SAY (set by the person who created this campaign)\n" + str(facts["never_say"]).strip())
+
+    rules = ['- You cannot take an order, payment or address yourself. Unknowns go in the question field.']
+    if message:
+        rules = ['- You cannot take an order, payment or address yourself. The product link goes to them on WhatsApp after '
+                 'this call, when they are interested. Unknowns go in the question field.']
+    if keypad:
+        rules.append(keypad_rule(REPEAT_KEY))
+
+    return compose(contact=contact, voice=voice, intro=intro, details=details,
+                   details_title="CUSTOMER DETAILS", details_noun="customer and product details",
+                   replies_first=replies_first, replies_last=replies_last, flow=flow, sections=sections, rules=rules,
+                   not_mine='"main aapka customer nahi hoon" or "maine kabhi kuch nahi mangaya"', topic="is product")
+
+
+REPEAT_OFFER = CallType(
+    key=REPEAT_KEY,
+    name="Repeat customer offer",
+    kind="promotional",
+    outcomes=("interested", "not_interested", "already_ordered", "needs_help", "complaint", "call_later", "wrong_number",
+              "do_not_call", "unclear"),
+    positive=("interested",),
+    details={
+        "not_interested_reason": "Why they do not want it, in their words; 'not given' if they would not say.",
+        "question": "A question they asked that the details could not answer.",
+        **COMMON_DETAILS,
+    },
+    build_prompt=_repeat_prompt,
+    greeting=_repeat_greeting,
+    confirm_question=REPEAT_ASK,
+    main_question=r"lena\s+chah|लेना\s+चाह|\bchahenge\b|चाहेंगे|link\s+whats\s*app|link\s+(bhej|भेज)",
+    summary_keys=("not_interested_reason", "question", "notes", "callback_time"),
+    description="Offer past customers the next product your team picked for each of them (bought a Shiv idol: offer a "
+                "Rudraksha bracelet). The sheet names both products on every row; interested customers get that product's "
+                "link on WhatsApp.",
+    columns=(
+        Column("customer_name", "Customer name", True, "Ramesh Kumar"),
+        Column("phone", "Phone", True, "PUT 10 DIGIT NUMBER"),
+        Column("previous_product", "Bought before", True, "Shiv Parivar Idol"),
+        Column("product", "Product to offer", True, "Rudraksha Bracelet"),
+        Column("amount", "Price", False, "499"),
+        Column("pitch", "Why it suits them", False, "Shiv ji ke bhakton ke liye Rudraksha bahut shubh maana jaata hai"),
+        Column("product_link", "Product link", False, "https://vedicshop.store/products/rudraksha-bracelet"),
+        Column("product_ids", "Product ID", False, ""),
+        Column("notes", "Notes", False, ""),
+    ),
+    facts=(
+        Fact("more_info", "Answers to common customer questions (optional)", long=True,
+             hint="Sabhi products original aur certified hain. Cash on delivery available hai. Delivery 5-7 din mein."),
+        Fact("offers", "Offers (optional)", long=True, hint='[{"title": "10% off", "code": "BHAKT10", "details": "..."}]'),
+        Fact("whatsapp_message", "WhatsApp message after the call (optional)", long=True),
+        Fact(KEYPAD_KEY, "Keypad options 1/2/0/3 (optional)", hint="on"),
+        Fact("never_say", "Never say (optional)", long=True, hint="Discount ki baat mat karna."),
+    ),
+)
+
+
 # The call types a campaign can be made of. CUSTOM_CALL is not one: it exists only for single calls.
-CALL_TYPES: dict[str, CallType] = {t.key: t for t in (ORDER_CONFIRMATION, BOOKING_CONFIRMATION, CAMPAIGN_INVITE, ABANDONED_CART)}
+CALL_TYPES: dict[str, CallType] = {t.key: t for t in (ORDER_CONFIRMATION, BOOKING_CONFIRMATION, CAMPAIGN_INVITE, ABANDONED_CART,
+                                                      REPEAT_OFFER)}
 ALL_TYPES: dict[str, CallType] = {**CALL_TYPES, CUSTOM_CALL.key: CUSTOM_CALL}
 DEFAULT = ORDER_CONFIRMATION
 
@@ -1432,7 +1611,10 @@ def missing_facts(camp: dict | None) -> list[str]:
     facts = (camp or {}).get("facts") or {}
     if not ct:
         return []
-    return [f.label for f in ct.facts if f.required and not str(facts.get(f.key) or "").strip()] + message_missing(facts)
+    missing = message_missing(facts)
+    if ct.key == REPEAT_KEY:   # each customer's own product link goes in the message (messaging.campaign_values)
+        missing = [m for m in missing if m != "WhatsApp link"]
+    return [f.label for f in ct.facts if f.required and not str(facts.get(f.key) or "").strip()] + missing
 
 
 def call_type_for(contact: dict | None) -> CallType:

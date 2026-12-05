@@ -584,6 +584,7 @@ export function CampaignForm() {
                             <CampaignMessage
                               value={facts.whatsapp_message}
                               offers={facts.offers}
+                              callType={type}
                               onChange={(json) => setFacts({ ...facts, whatsapp_message: json })}
                             />
                           </div>

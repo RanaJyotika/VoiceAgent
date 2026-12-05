@@ -9,6 +9,8 @@ const WHAT: Record<string, string> = {
     "The call opens with the cart and the keys: 1 to order, 2 if not interested, 3 for a question, 0 to hear it again. After 1 it asks: 1 for prepaid (the link and coupon go on WhatsApp), 2 for cash on delivery (the address is checked or taken, and the order is booked on the Draft orders page).",
   campaign_invite:
     "The call opens with the campaign's opening and the keys: 1 for yes (interested: the campaign's WhatsApp message goes, if it has one), 2 if not interested, 3 for a question, 0 to hear the question again.",
+  repeat_offer:
+    "The call opens with what the customer bought before, the product picked for them and the keys: 1 for yes (interested: the WhatsApp message with their product's link goes, if it is switched on), 2 if not interested, 3 for a question, 0 to hear the question again.",
   order_confirmation:
     "The call opens with the order and the keys: 1 to confirm, 2 to cancel, 3 for a question, 0 to hear it again. 2 asks once more before cancelling (1 cancels, 2 goes back). 1 ends the call (it asks for the address first only if the order has none).",
 };

@@ -32,6 +32,7 @@ const SCRIPT_NAMES: Record<string, string> = {
   booking_confirmation: "booking confirmation",
   campaign_invite: "campaign invite",
   abandoned_cart: "abandoned cart",
+  repeat_offer: "repeat customer offer",
 };
 
 export function MakeCallDialog({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -32,7 +32,7 @@ router = APIRouter()
 
 # Most urgent first: an order or booking must be confirmed before it is packed; a cart goes cold in
 # hours; an invite can wait. Within one kind, the older campaign first.
-PRIORITY = {"order_confirmation": 0, "booking_confirmation": 1, "abandoned_cart": 2, "campaign_invite": 3}
+PRIORITY = {"order_confirmation": 0, "booking_confirmation": 1, "abandoned_cart": 2, "campaign_invite": 3, "repeat_offer": 3}
 
 AUTO = Campaign()          # its settings.campaign_id stays 0: it serves every automatic campaign
 

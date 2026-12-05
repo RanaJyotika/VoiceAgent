@@ -45,7 +45,19 @@ type Preview = {
  * customer picked up and did not turn down (owner, 28 Oct 2026; live_bridge.MESSAGE_RESULTS). The three lines, the image
  * and the link are set here. value: the JSON kept in the campaign's details as whatsapp_message.
  */
-export function CampaignMessage({ value, offers, onChange }: { value: string | undefined; offers: string | undefined; onChange: (json: string) => void }) {
+export function CampaignMessage({
+  value,
+  offers,
+  onChange,
+  callType = "",
+}: {
+  value: string | undefined;
+  offers: string | undefined;
+  onChange: (json: string) => void;
+  callType?: string;
+}) {
+  // Repeat customer offer (30 Nov 2026): each customer gets their own product's link (the sheet's, or the store's page).
+  const ownLink = callType === "repeat_offer";
   const msg = parseMessage(value);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState("");
@@ -109,13 +121,14 @@ export function CampaignMessage({ value, offers, onChange }: { value: string | u
             </Field>
           ))}
           <p className="-mt-1 text-[12px] text-muted-foreground">
-            In the lines you can write {"{name}"} (the customer, with “ji”), {"{link}"}, and {"{code}"} / {"{discount}"} (the first offer above with a code). One
+            In the lines you can write {"{name}"} (the customer, with “ji”), {ownLink && <>{"{product}"} (their product), </>}{"{link}"}, and {"{code}"} / {"{discount}"} (the first offer above with a code). One
             line each: WhatsApp takes no line breaks inside a value.
           </p>
           <Field
             label="Link"
-            required
-            hint="A vedicshop.store page opens from the Details button. A link on any other site (vedicvaibhav.com) is put at the end of line 3, unless you place it yourself with {link}; the button then opens the store's products."
+            required={!ownLink}
+            optional={ownLink}
+            hint={ownLink ? "Each customer gets their own product's link: the sheet's Product link, else the product's page on the store. This link is used only for a customer with neither." : "A vedicshop.store page opens from the Details button. A link on any other site (vedicvaibhav.com) is put at the end of line 3, unless you place it yourself with {link}; the button then opens the store's products."}
           >
             <input className={inputClass} placeholder="https://vedicvaibhav.com/product/…" {...text("link")} />
           </Field>

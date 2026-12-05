@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarCheck, Megaphone, Package, Plus, ShoppingCart, type LucideIcon } from "lucide-react";
+import { CalendarCheck, Megaphone, Package, Plus, Repeat, ShoppingCart, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { PAGE_SIZE, Pager, usePaged } from "@/components/ui/pager";
@@ -21,6 +21,7 @@ const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   order_confirmation: Package,
   booking_confirmation: CalendarCheck,
   campaign_invite: Megaphone,
+  repeat_offer: Repeat,
 };
 
 function Kpi({ label, value, note }: { label: string; value: number | undefined; note: string }) {

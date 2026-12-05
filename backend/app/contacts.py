@@ -27,6 +27,14 @@ EXTRA_ALIASES = {
     # abandoned-cart exports (the template's "Items in cart" and "Cart value", and what stores call them)
     "items_in_cart": "product", "cart_items": "product", "cart": "product", "product_names": "product", "line_items": "product",
     "cart_value": "amount", "cart_total": "amount", "cart_amount": "amount", "checkout_value": "amount", "total_price": "amount",
+    # repeat customer offer (owner, 30 Nov 2026): what they bought before, and the product the team picked to offer
+    "bought_before": "previous_product", "previous_purchase": "previous_product", "previously_purchased": "previous_product",
+    "previous_item": "previous_product", "last_purchase": "previous_product", "purchased_product": "previous_product",
+    "purchased_item": "previous_product", "old_product": "previous_product", "earlier_purchase": "previous_product",
+    "product_to_offer": "product", "suggested_product": "product", "suggested_item": "product", "suggestion": "product",
+    "offer_product": "product", "recommended_product": "product", "new_product": "product", "target_product": "product",
+    "why_it_suits_them": "pitch", "reason_to_buy": "pitch", "pitch_line": "pitch",
+    "product_url": "product_link", "offer_link": "product_link",
 }
 
 ALIASES = {
