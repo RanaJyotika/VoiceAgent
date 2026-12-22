@@ -26,7 +26,7 @@ from .config import (AFFECTIVE_DIALOG, AGENT_LABELS, BUSINESS_NAME, STORE_NAME, 
                      OPENAI_FALLBACK, OPENAI_PRICE_PER_M,
                      OPENAI_REALTIME_MODEL, PROVIDER_COOLDOWN_SECONDS, REPLY_WATCHDOG_SECONDS, SARVAM_PRICE_PER_M,
                      TRANSCRIPT_LANGUAGES, gemini_voice)
-from .call_types import (CART_LATER_QUESTION, CART_NOT_NOW, CART_WANT_QUESTION, DEFAULT as DEFAULT_CALL_TYPE,
+from .call_types import (CART_LATER_QUESTION, CART_NOT_NOW, CART_WANT_QUESTION, CART_WHY, DEFAULT as DEFAULT_CALL_TYPE,
                          KEYPAD_CANCEL_ASK, KEYPAD_CANCEL_CLOSE, KEYPAD_CART_NO, KEYPAD_CART_QUESTION, KEYPAD_MAIN_MENU,
                          keypad_follow_up, keypad_invite_yes,
                          KEYPAD_GIVE_UP, KEYPAD_HEARD, KEYPAD_ORDER_CONFIRMED, KEYPAD_ORDER_QUESTION, KEYPAD_PAYMENT_KEYS,
@@ -34,7 +34,7 @@ from .call_types import (CART_LATER_QUESTION, CART_NOT_NOW, CART_WANT_QUESTION, 
                          keypad_address_check, keypad_body, keypad_booked, keypad_cart_close, keypad_greeting,
                          keypad_payment_ask, keypad_repeat, keypad_short, spoken_product,
                          ORDER_CONFIRMED_CLOSE, CallType, keypad_on, call_coupon, call_type_for, campaign_message, cart_cod_close, cart_coupon_close,
-                         cart_link_close, cart_price_close, cart_sent, PREPAID_NO_LINE,
+                         cart_link_close, cart_price_close, cart_sent, cart_whatsapp_on, PREPAID_NO_LINE,
                          message_offer, prepaid_coupon_for, prepaid_offer_line, prepaid_yes_line)
 from .prompts import COMPLAINT_CLOSE, REFUND_CLOSE, forms
 from .tools import tools_for
@@ -303,7 +303,10 @@ ASK_WHY_NOTE = ("[Note from the phone line: if this answer is a no, do not say g
 # not_interested_reason "not interested" without having asked.
 _NO_WORDS = {"nahi", "nahin", "nhi", "no", "not", "interested", "interest", "hoon", "hu", "hai", "hain", "main", "mai",
              "mujhe", "me", "i", "am", "ji", "chahiye", "given", "none", "at", "all", "in", "this", "it", "the", "customer",
-             "is", "says", "said", "नहीं", "नही", "इंटरेस्टेड", "इंटरेस्ट", "हूं", "हूँ", "है", "हैं", "मैं", "मुझे", "चाहिए", "जी"}
+             "is", "says", "said", "नहीं", "नही", "इंटरेस्टेड", "इंटरेस्ट", "हूं", "हूँ", "है", "हैं", "मैं", "मुझे", "चाहिए", "जी",
+             # "nahi kharidna", "does not want to buy it" (owner's cart test, 22 Dec 2026): still only a no.
+             "kharidna", "khareedna", "kharidni", "lena", "leni", "lenge", "wo", "woh", "ye", "yeh", "does", "doesn", "do",
+             "don", "t", "want", "wants", "to", "buy", "खरीदना", "खरीदनी", "लेना", "लेनी", "लेंगे", "वो", "वह", "ये", "यह"}
 
 
 def bare_no(reason: str) -> bool:
@@ -425,6 +428,10 @@ _NOT_BUYING = re.compile(r"(nahi|nahin|nhi|नहीं|नही)\s*(kharidna|k
                          r"(interest|इंटरेस्ट|interested|इंटरेस्टेड)\s*(nahi|nahin|nhi|नहीं|नही)|"
                          r"(kahin|kahi|kisi)\s*aur\s*(se|jagah)\s*(le|kharid)|(कहीं|कही|किसी)\s*और\s*(से|जगह)\s*(ले|खरीद)",
                          re.IGNORECASE)
+# Their no already carries a reason, so the cart call asks no "koi khaas wajah ji?" (owner, 22 Dec 2026): bought it
+# elsewhere, busy, or already has it. "Baad mein" / "abhi nahi" (_LATER), price (_DECLINE_REASON) and just looking count too.
+_REASON_GIVEN = re.compile(r"(kahin|kahi|kisi)\s*aur|(कहीं|कही|किसी)\s*और|busy|बिज़ी|बिजी|pehle\s*se|पहले\s*से|already",
+                           re.IGNORECASE)
 _DECLINE_REASON = re.compile(r"(kisi aur|kahin aur|kahi aur|dusri|doosri|dusre|doosre|another|other|किसी और|कहीं और|कही और|"
                              r"दूसरी|दूसरे)\s+(site|side|website|jagah|dukaan|shop|app|साइट|साइड|वेबसाइट|जगह|दुकान|शॉप|ऐप)|"
                              r"bahar se|बाहर से|mehenga|mehnga|mahanga|costly|expensive|महंगा|महँगा|मेहंगा|"
@@ -561,13 +568,25 @@ def _offer_answer(text: str, first: bool) -> bool | None:
     if _DONT_SEND.search(text) or _CHOSE_COD.search(text):
         return False   # "mat bhejo", "COD hi rakho", "prepaid nahi"
     words = text.split()
-    rest = " ".join(words[1:]) if _starts_with_no(text) else text   # "नहीं, मुझे prepaid करना है"
+    no_first = _starts_with_no(text)
+    rest = " ".join(words[1:]) if no_first else text   # "नहीं, मुझे prepaid करना है"
+    # After a leading no only words about the offer itself make it a yes: "नहीं, अपनी भेज दो WhatsApp पे" (call 38842)
+    # is a no to prepaid and a yes to the link.
+    if no_first and not (_CODE_ASK.search(rest) or _WANTS_OFFER.search(rest)):
+        return False
     if ((_SEND_YES.search(rest) or _CODE_ASK.search(rest) or _WHATSAPP_YES.search(rest) or _WANTS_OFFER.search(rest))
             and _NO.search(rest) is None):
         return True
     if first:
         return said_yes(text) and "?" not in text   # a bare "ji?" is "pardon?", not a yes
     return None
+
+
+def confirm_question(state: "CallState") -> str:
+    """The call type's re-ask for a yes; a cart call whose campaign sends nothing on WhatsApp asks without the link."""
+    if state.call_type.key == "abandoned_cart" and not state.cart_wa:
+        return CART_WANT_QUESTION
+    return state.call_type.confirm_question
 
 
 def yes_to_coupon(turns: list[dict[str, str]]) -> str:
@@ -718,15 +737,17 @@ def closing_line(state: "CallState", outcome: str | None) -> str:
         # Owner, 22 Oct 2026: the link (and any offer) goes on WhatsApp; these lines end the call. 23 Oct: the close
         # follows what they chose: the coupon, cash on delivery, or just the link.
         # Owner, 26 Oct 2026: from the second call on, the message is on their WhatsApp already: these remind them of it.
-        sent = state.cart_sent
+        sent, wa = state.cart_sent, state.cart_wa
         if outcome == "wants_coupon":
-            return cart_price_close(voice, sent)
+            return cart_price_close(voice, sent, wa)
         turns = _lines_so_far(state)
-        if (state.coupon or sent) and coupon_offered(turns) and yes_to_coupon(turns):
-            return cart_coupon_close(voice, sent)
+        if (state.coupon or sent) and coupon_offered(turns):
+            # Owner, 22 Dec 2026 (call 38842): "नहीं, भेज दो WhatsApp पे" to "aap prepaid order karna chahenge?" got the
+            # coupon close. A no to the prepaid offer keeps cash on delivery: the COD close.
+            return cart_coupon_close(voice, sent) if yes_to_coupon(turns) else cart_cod_close(voice, sent, wa)
         if any(t["role"] == "customer" and _CHOSE_COD.search(t["text"]) for t in turns):
-            return cart_cod_close(voice, sent)
-        return cart_link_close(voice, sent)
+            return cart_cod_close(voice, sent, wa)
+        return cart_link_close(voice, sent, wa)
     if outcome == "confirmed" and state.call_type.key == "order_confirmation":
         # Call 510: the answer to the offer was still being written down when the agent ended the call, so the yes
         # ("bilkul") was not seen and it said the no-close; their words so far count too.
@@ -1019,6 +1040,7 @@ class CallState:
     coupon: dict | None = None          # the campaign WhatsApp coupon this cart call may offer (coupons.offer_for), or None
     prepaid_offer: dict | None = None   # the WhatsApp coupon this COD order call may offer once (call_types), or None
     cart_sent: dict | None = None       # a cart call: the cart message this customer has already ({"id", "code"}), or None
+    cart_wa: bool = False               # a cart call whose campaign shares on WhatsApp (call_types.cart_whatsapp_on)
     coupon_yes_refusals: int = 0        # "wants_coupon" sent back: no clear yes to the offer
     offer_wait_refused: bool = False    # a result sent back once: it came in the same breath as the coupon offer
     later_cancel_refused: bool = False  # "confirmed" sent back once: asked to cancel, then "baad mein" to keeping it
@@ -1187,6 +1209,7 @@ async def run_call(
         state.coupon = call_coupon(contact)   # the one the prompt was built with (attached when the call was placed)
     if contact and state.call_type.key == "abandoned_cart":
         state.cart_sent = cart_sent(contact)  # the message they have already, as the prompt was built with it
+        state.cart_wa = cart_whatsapp_on(contact)   # off: no discount, no WhatsApp message (owner, 22 Dec 2026)
     if contact and state.call_type.key == "order_confirmation":
         state.prepaid_offer = prepaid_coupon_for(contact)   # the prompt's WHATSAPP COUPON, if it has one
     # Order and cart calls (call_types.KEYPAD_TYPES). Phone calls on Sarvam only: its session says the code's own lines
@@ -1581,7 +1604,8 @@ async def run_call(
                     # Prepaid: the cart's link and the campaign's coupon go on WhatsApp after the call (MESSAGE_RESULTS).
                     coupon = bool(state.coupon or (state.cart_sent or {}).get("code"))
                     await keypad_end("wants_to_order", {"notes": f"chose prepaid ({how})"},
-                                     keypad_cart_close(voice, False, coupon), heard, **s)
+                                     keypad_cart_close(voice, False, coupon) if state.cart_wa else
+                                     cart_link_close(voice, None, False), heard, **s)
                 elif menu == "address" and digit == "1":
                     state.keypad_address_ok = True
                     await keypad_end("wants_to_order", {"notes": f"COD order booked; address on record confirmed ({how})",
@@ -2145,7 +2169,10 @@ async def run_call(
                 "wrong number" if state.outcome == "wrong_number" else
                 "a complaint" if state.outcome == "complaint" else
                 "abusive language" if was_abusive(state.transcript) else "")
-        if state.call_type.key == "abandoned_cart" and contact and wants_message:
+        if state.call_type.key == "abandoned_cart" and contact and wants_message and not state.cart_wa:
+            # Owner, 22 Dec 2026: the campaign's "Share a coupon on WhatsApp" switch is off: no message, whatever the result.
+            log.info("call %s: no cart message: the campaign's WhatsApp switch is off (%s)", call_id, state.outcome)
+        elif state.call_type.key == "abandoned_cart" and contact and wants_message:
             # The cart message (the cart's link, with the WhatsApp coupon when there is one), after a call they agreed on
             # (owner, 3 Nov 2026; MESSAGE_RESULTS). A later call reminds them of a message they already have
             # (call_types.cart_sent_close), with its coupon. Never stops the call being saved.
@@ -2405,7 +2432,7 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                 log.info("call %s: mark_outcome %s refused; no clear yes from the customer (last: %r)",
                          state.call_id, outcome, state.recent_customer_turns(1))
                 return {"status": "not recorded", "reason": "The customer has NOT clearly said yes: their last replies were inaudible "
-                        f"or not an agreement. Do not confirm. Ask it simply, in a few words, '{state.call_type.confirm_question}', with no lead-in such as 'let me ask clearly', and "
+                        f"or not an agreement. Do not confirm. Ask it simply, in a few words, '{confirm_question(state)}', with no lead-in such as 'let me ask clearly', and "
                         "wait for a clear haan. If you still cannot hear them, say 'ji, awaaz saaf nahi aa rahi. dhanyavaad ji, aapka din shubh ho', call "
                         "mark_outcome with outcome 'unclear' and notes 'could not hear the customer's confirmation', and end_call."}
             if ever_yes_to_main_question(state.transcript, state.call_type.main_question):
@@ -2464,7 +2491,7 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                     "mark_outcome."}
         if outcome == "wants_coupon" and state.call_type.key == "abandoned_cart":
             # Owner, 22 Oct 2026: "price zyada hai" is told the offer goes on WhatsApp; the agent's own words decide it.
-            if not promised_on_whatsapp(turns + [{"role": "agent", "text": clean_agent_text(state._out_buf)}]):
+            if state.cart_wa and not promised_on_whatsapp(turns + [{"role": "agent", "text": clean_agent_text(state._out_buf)}]):
                 voice = (ACTIVE.get(state.call_id) or {}).get("voice") or ""
                 if not state.offer_wait_refused:
                     state.offer_wait_refused = state.record_pending = True
@@ -2548,7 +2575,7 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                          "The customer has NOT said no: a sound, a question or 'repeat kar dijiye' is not a no. If they asked "
                          "you to repeat, say the offer again in one short sentence." if outcome == "not_interested" else
                          "The customer has NOT said 'nahi', 'cancel' or that they did not order: nothing they said on this call was a no.")
-                ask = (f"'{state.call_type.confirm_question}'" if outcome == "not_interested"
+                ask = (f"'{confirm_question(state)}'" if outcome == "not_interested"
                        else "'ji, aap order rakhna chahte hain ya cancel karna chahte hain?'")
                 return {"status": "not recorded", "reason": f"{heard} Do not record '{outcome}'. You may have misheard them. "
                         f"Ask them plainly, in a few words, what they want ({ask}) and go by their answer. If you still "
@@ -2557,7 +2584,18 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
             outcome = "unclear"
             args = {**args, "outcome": outcome,
                     "notes": ((args.get("notes") or "") + " (the agent took it as a no, but no no was heard)").strip()}
-        if (outcome == "not_interested" and not state.reason_refused and state.call_type.key != "abandoned_cart"
+        # Owner, 22 Dec 2026 (test call): "नहीं मुझे नहीं खरीदना वो" to the cart got "koi baat nahi, dhanyavaad ji" and
+        # nothing more. A no to the cart is now asked its reason once too, unless their words gave one already. A lone
+        # first "nahi" is not this: it means "no problem" and probe_first asks CART_WANT_QUESTION (below). Keypad calls
+        # keep the keypad's own close.
+        cart = state.call_type.key == "abandoned_cart"
+        cart_heard = [t["text"] for t in turns if t["role"] == "customer" and not heard_nothing(t["text"])] if cart else []
+        cart_ask = cart and not state.keypad and (
+            any(_NOT_BUYING.search(x) or _REFUSAL.search(x) or _CANCEL.search(x) for x in cart_heard)   # "nahi chahiye": _CANCEL
+            or len(cart_heard) >= 2) and not any(
+            _REASON_GIVEN.search(x) or _LATER.search(x) or _DECLINE_REASON.search(x) or _JUST_LOOKING.search(x)
+            for x in cart_heard)
+        if (outcome == "not_interested" and not state.reason_refused and (not cart or cart_ask)
                 and bare_no(str(args.get("not_interested_reason") or ""))):
             # The script asks the reason once. On call 77 the agent skipped it and closed on a bare "no",
             # because a question it had asked in a held-back (unplayed) reply was still in its own memory.
@@ -2578,8 +2616,9 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                 log.info("call %s: mark_outcome not_interested refused; the reason was never asked (recorded: %r)",
                          state.call_id, args.get("not_interested_reason"))
                 return {"status": "not recorded", "reason": "You have not asked why, and 'not interested' is a no, not a reason. "
-                        "Do not end the call. Ask once, gently: 'koi khaas wajah ji?' and wait. "
-                        "If their reason is a misunderstanding that CAMPAIGN DETAILS answer, clear it up once as NOT INTERESTED says. "
+                        f"Do not end the call. Ask once, gently: '{CART_WHY}' and wait. " +
+                        ("Then answer their reason once as NO says. " if cart else
+                         "If their reason is a misunderstanding that CAMPAIGN DETAILS answer, clear it up once as NOT INTERESTED says. ") +
                         "Then call mark_outcome again with their reason in their words, or 'not given' if they would not say."}
         # Owner, 12 Oct 2026 (call 217): a customer who says in their own words that they already ordered it is thanked
         # and the call closed; no probing first.
@@ -2618,7 +2657,7 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
                          f"If they named {BUSINESS_NAME}, first: 'ji, {STORE_NAME} {BUSINESS_NAME} ka hi part hai.'"
                          if outcome == "already_ordered" else
                          f"They were only looking, which is not a no. Ask once: "
-                         f"'{CART_WANT_QUESTION if state.cart_sent else CART_LATER_QUESTION}'"
+                         f"'{CART_WANT_QUESTION if state.cart_sent or not state.cart_wa else CART_LATER_QUESTION}'"
                          if heard and _JUST_LOOKING.search(heard[0]) else
                          "A 'nahi' to 'koi issue tha?' means there was no problem, not that they do not want it. "
                          f"Ask once: '{CART_WANT_QUESTION}'")

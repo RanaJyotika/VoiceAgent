@@ -1091,6 +1091,9 @@ CART_LATER_QUESTION = "ji, baad ke liye link bhej doon?"   # owner's wording, 24
 CART_SEND_COUPON = "coupon WhatsApp par bhej doon?"
 # Owner, 23 Oct 2026: a no gets this and nothing more (wording: owner, 23 Oct, fewer "ji").
 CART_NOT_NOW = "koi baat nahi, dhanyavaad ji."
+# Owner, 22 Dec 2026 (test call): "नहीं मुझे नहीं खरीदना वो" was closed at once. A no is asked its reason once, in these
+# words (live_bridge checks it was asked), then answered once by that reason.
+CART_WHY = "koi khaas wajah ji?"
 
 # Every line below that sends something says "WhatsApp ... bhej": live_bridge.promised_on_whatsapp queues the message by
 # it. The link opens their cart, where COD and prepaid are both offered, so it is never called a "payment link".
@@ -1101,9 +1104,10 @@ def cart_help_line(voice: str) -> str:
     return "kya issue aa raha tha?"
 
 
-def cart_link_line(voice: str, sent: dict | None = None) -> str:
-    """After helping: the link, if they want it. sent: the message is on their WhatsApp already, so ask if they want it."""
-    return f"ji. {CART_WANT_QUESTION}" if sent else "ji. agar aap order complete karna chahein, toh link WhatsApp par bhej doon?"
+def cart_link_line(voice: str, sent: dict | None = None, wa: bool = True) -> str:
+    """After helping: the link, if they want it. sent: the message is on their WhatsApp already, so ask if they want it.
+    wa False: the campaign sends nothing on WhatsApp (cart_whatsapp_on), so only ask if they want it."""
+    return f"ji. {CART_WANT_QUESTION}" if sent or not wa else "ji. agar aap order complete karna chahein, toh link WhatsApp par bhej doon?"
 
 
 def cart_sent_close(sent: dict | None, cod: bool = False) -> str:
@@ -1115,9 +1119,11 @@ def cart_sent_close(sent: dict | None, cod: bool = False) -> str:
     return f"ji, maine {what} aapke WhatsApp par bhej diya hai, {tail}. dhanyavaad ji."
 
 
-def cart_link_close(voice: str, sent: dict | None = None) -> str:
+def cart_link_close(voice: str, sent: dict | None = None, wa: bool = True) -> str:
     """Their yes to the link: it goes on WhatsApp and the call ends. Owner's wording, 23 Oct 2026 ("send": live_bridge's
-    _WA_PROMISE takes it as well as "bhej")."""
+    _WA_PROMISE takes it as well as "bhej"). wa False: nothing goes on WhatsApp; they finish it on the website."""
+    if not wa:
+        return f"theek hai ji, aap {STORE_NAME} ki website par order complete kar lijiye. dhanyavaad ji."
     if sent:
         return cart_sent_close(sent)
     return f"theek hai, main link aapke WhatsApp par send kar {forms(voice)['rahi']} hoon. dhanyavaad ji."
@@ -1140,27 +1146,41 @@ def cart_coupon_close(voice: str, sent: dict | None = None) -> str:
     return f"ji, coupon aur link WhatsApp par bhej {forms(voice)['rahi']} hoon. dhanyavaad ji."
 
 
-def cart_cod_close(voice: str, sent: dict | None = None) -> str:
+def cart_cod_close(voice: str, sent: dict | None = None, wa: bool = True) -> str:
     """They keep cash on delivery: no second pitch, the link goes on WhatsApp and the call ends."""
+    if not wa:
+        return f"theek hai ji, {STORE_NAME} ki website par order karte samay COD choose kar lijiyega. dhanyavaad ji."
     if sent:
         return cart_sent_close(sent, cod=True)
     return f"theek hai ji, link WhatsApp par bhej {forms(voice)['rahi']} hoon. COD choose kar lijiyega. dhanyavaad ji."
 
 
-def cart_price_close(voice: str, sent: dict | None = None) -> str:
-    """"Price zyada hai": the offer (the campaign's coupon, when it has one) and the link go on WhatsApp; the call ends."""
+def cart_price_close(voice: str, sent: dict | None = None, wa: bool = True) -> str:
+    """"Price zyada hai": the offer (the campaign's coupon, when it has one) and the link go on WhatsApp; the call ends.
+    wa False: no offer and nothing on WhatsApp: noted only."""
+    if not wa:
+        return "ji, maine aapki baat note kar li hai. dhanyavaad ji."
     if sent:
         return cart_sent_close(sent)
     return (f"ji, abhi agar koi applicable offer hua toh main WhatsApp par share kar {forms(voice)['deti']} hoon. "
             "aap check kar lijiyega. dhanyavaad ji.")
 
 
+def cart_whatsapp_on(contact: dict | None) -> bool:
+    """Owner, 22 Dec 2026: a cart call offers a discount and sends a WhatsApp message (link, coupon) only when its
+    campaign's "Share a coupon on WhatsApp" switch is on, with a coupon still valid (call_coupon). Off: neither."""
+    return call_coupon(contact or {}) is not None
+
+
 def cart_sent(contact: dict | None) -> dict | None:
     """The cart message this customer already has ({"id", "code"}), as attached when the call was placed
-    (coupons.attach), else looked up now. None on any trouble: the call then speaks as on a first call."""
+    (coupons.attach), else looked up now. None on any trouble: the call then speaks as on a first call. None too when
+    the campaign's WhatsApp is off (cart_whatsapp_on): an earlier message is not this campaign's to remind them of."""
     contact = contact or {}
     if "_cart_sent" in contact:
         return contact["_cart_sent"]
+    if not cart_whatsapp_on(contact):
+        return None
     try:
         from .messaging import sent_cart_message   # here, not at the top: messaging reads the call types
         return sent_cart_message(contact)
@@ -1208,18 +1228,24 @@ def _cart_prompt(contact: dict, voice: str, facts: dict | None = None) -> str:
     other = _block("Other details from the sheet:", _other_details(contact, {"cart_url"}))
     # Owner, 26 Oct 2026: from the second call on, the cart message (sent after the first call, picked up or not) is on
     # their WhatsApp already: the lines remind them of it, and the offer is the coupon that message carried.
-    sent = cart_sent(contact)
+    # Owner, 22 Dec 2026: the campaign's WhatsApp switch off (cart_whatsapp_on) means no discount on the call, no
+    # offers in the prompt and no WhatsApp message: a yes is sent to the website to finish the order.
+    wa = cart_whatsapp_on(contact)
+    sent = cart_sent(contact) if wa else None
     if sent:
         from .coupons import offer_by_code   # here, not at the top: coupons reads this module
         coupon = offer_by_code(contact, sent["code"]) if sent["code"] else None
     else:
-        coupon = call_coupon(contact)
+        coupon = call_coupon(contact) if wa else None
     product = str(contact.get("product") or "").strip()
     short = spoken_product(product)
+    link_yes = ("ORDERING" if sent or not wa else
+                f'"{cart_link_close(voice)}" mark_outcome "wants_to_order", end_call')
 
     intro = (f"You are {agent_name}, calling for {BUSINESS_NAME}, an Indian company selling devotional products. The customer "
              f"looked at a product on {STORE_NAME} but did not finish the order. Find out what stopped them, help, and if they "
-             "want it, the link goes to them on WhatsApp. Never a sales push.")
+             + ("want it, the link goes to them on WhatsApp." if wa else "want it, they finish the order on the website.")
+             + " Never a sales push.")
 
     details = f"""CART DETAILS
 - Customer name: {contact.get('customer_name') or 'MISSING'}
@@ -1227,12 +1253,13 @@ def _cart_prompt(contact: dict, voice: str, facts: dict | None = None) -> str:
 - Cart value: {amount_line(contact, 'not on record (never name a price)')}
 - Notes: {contact.get('notes') or 'none'}
 - Answers to common questions: {answers or 'none'}
-{_offer_detail(coupon) if coupon else ""}{_sent_detail(sent) if sent else ""}{other}{_offers_block(facts or {})}"""
+{_offer_detail(coupon) if coupon else ""}{_sent_detail(sent) if sent else ""}{other}{_offers_block(facts or {}) if wa else ""}"""
 
     replies_first = [
-        (f'- "Nahi chahiye", "abhi nahi", "baad mein", bought it elsewhere: "{CART_NOT_NOW}" mark_outcome "not_interested" '
-         'with not_interested_reason in their words ("not given" if none), end_call. Ask nothing else. A bare "nahi" to '
-         '"koi issue tha?" is not this: it means no problem (step 2).'),
+        ('- "Nahi chahiye", "nahi lena", "nahi kharidna", "interest nahi hai": NO. A bare "nahi" to "koi issue tha?" is '
+         'not this: it means no problem (step 2).'),
+        (f'- "Abhi nahi", "baad mein", busy, bought it elsewhere: "{CART_NOT_NOW}" mark_outcome "not_interested" with '
+         'not_interested_reason in their words, end_call. Ask nothing else.'),
         '- They ask for COD or cash at any point ("COD hoga?", "COD chahiye"): ORDERING.',
         '- "Price zyada hai", "mehenga hai", or they ask for a discount: PRICE.',
         ('- Already ordered ("order kar diya", "le liya"): "achha ji, dhanyavaad ji, aapka din shubh ho." mark_outcome '
@@ -1240,7 +1267,7 @@ def _cart_prompt(contact: dict, voice: str, facts: dict | None = None) -> str:
         (f'- "Kaunsa product?": "{short} ji." The greeting named it: never name it again otherwise.' if short else
          '- "Kaunsa product?": none is on record; never name one. Ask what they were looking at.'),
         ('- A question about the product (price, size, what it is, delivery): answer it in one short sentence from CART '
-         f'DETAILS or product_info, then "{cart_link_line(voice, sent)}"'),
+         f'DETAILS or product_info, then "{cart_link_line(voice, sent, wa)}"'),
         *([(f'- The WhatsApp message did not come ("nahi aaya", "nahi mila"): "ji, main abhi dobara bhej '
             f'{forms(voice)["deti"]} hoon." Then carry on.')] if sent else []),
         (f'- "{BUSINESS_NAME} se dekha tha" or "{STORE_NAME} kya hai?": "ji, {STORE_NAME} {BUSINESS_NAME} ka hi online store '
@@ -1254,16 +1281,16 @@ def _cart_prompt(contact: dict, voice: str, facts: dict | None = None) -> str:
     # problem" (asked what they meant); just looking gets the link for later; wanting it gets the prepaid offer once.
     # 26 Oct: once the link is on their WhatsApp (a later call), just looking is asked whether they want it instead.
     just_looking = (f'"{CART_WANT_QUESTION}" A yes: ORDERING. A no: "{CART_NOT_NOW}" mark_outcome "not_interested", end_call.'
-                    if sent else
+                    if sent or not wa else
                     f'"{CART_LATER_QUESTION}" A yes: "{cart_link_close(voice)}" mark_outcome "wants_to_order", end_call. '
                     f'A no: "{CART_NOT_NOW}" mark_outcome "not_interested", end_call.')
     flow = f"""THE USUAL ORDER
 1. The greeting has been said for you: "{_cart_greeting(contact, voice)}" Wait for their answer.
 2. Their answer, or their answer to "{CART_WANT_QUESTION}":
-   - A bare "nahi" / "koi issue nahi" to the greeting (no problem; not a no to the product): "{CART_WANT_QUESTION}" Then go by their answer, below. A "nahi" to that question is a no: "{CART_NOT_NOW}" mark_outcome "not_interested", end_call.
+   - A bare "nahi" / "koi issue nahi" to the greeting (no problem; not a no to the product): "{CART_WANT_QUESTION}" Then go by their answer, below. A "nahi" to that question is a no: NO.
    - Just looking ("bas dekh raha tha", "aise hi dekha tha"): {just_looking}
    - They want it ("haan, lena tha", "le lenge", "order karna hai"): ORDERING. "Nahi, order karna hai" is the same: whatever follows a "nahi" decides.
-   - "Haan" (there was an issue), a vague problem, or a doubt: "{cart_help_line(voice)}" Then answer what they say in one or two short sentences, and "{cart_link_line(voice, sent)}" A yes: {"ORDERING" if sent else f'"{cart_link_close(voice)}" mark_outcome "wants_to_order", end_call'}. A no: "{CART_NOT_NOW}" mark_outcome "not_interested", end_call.
+   - "Haan" (there was an issue), a vague problem, or a doubt: "{cart_help_line(voice)}" Then answer what they say in one or two short sentences, and "{cart_link_line(voice, sent, wa)}" A yes: {link_yes}. A no: "{CART_NOT_NOW}" mark_outcome "not_interested", end_call.
 Never take an order, an address or a payment on the call, never read a link or a code out, and never call it a "payment link".
 End the call only with one of the closing lines in this prompt, word for word; never with "namaste". Never end_call while a question of yours is unanswered."""
 
@@ -1274,12 +1301,25 @@ b. A yes to prepaid ("haan", "prepaid kar lenge"), or they ask for the code: {f'
 c. Still COD, or a no to prepaid or to the coupon: "{cart_cod_close(voice, sent)}" mark_outcome "wants_to_order" with notes "wants COD", end_call. Never repeat the offer."""
     else:
         ordering = f"""ORDERING (they want it; there is no offer: never name a discount or a code)
-"{cart_link_close(voice, sent)}" mark_outcome "wants_to_order", end_call. They asked for COD: "ji, COD ho sakta hai." then "{cart_cod_close(voice, sent)}" mark_outcome "wants_to_order" with notes "wants COD", end_call."""
+"{cart_link_close(voice, sent, wa)}" mark_outcome "wants_to_order", end_call. They asked for COD: "ji, COD ho sakta hai." then "{cart_cod_close(voice, sent, wa)}" mark_outcome "wants_to_order" with notes "wants COD", end_call."""
 
     price = f"""PRICE
-"Price zyada hai", "mehenga hai", or a discount asked for, at any point: "{cart_price_close(voice, sent)}" mark_outcome "wants_coupon" with not_interested_reason in their words, end_call. Never name a discount or a code yourself."""
+"Price zyada hai", "mehenga hai", or a discount asked for, at any point: "{cart_price_close(voice, sent, wa)}" mark_outcome "wants_coupon" with not_interested_reason in their words, end_call. Never name a discount or a code yourself."""
 
-    rules = [('- You cannot place the order or take payment yourself: the link (and any offer) goes on WhatsApp by itself '
+    no = f"""NO (they do not want it: ask why once, answer once, then accept)
+1. "{CART_WHY}" and wait for their answer.
+2. By their reason, ONE short reply, never a second try:
+   - Price or a discount: PRICE.
+   - A doubt CART DETAILS or product_info answer (COD, original, delivery, the product): answer it in one short sentence from there, then "{cart_link_line(voice, sent, wa)}" A yes: {link_yes}.
+   - Payment failed or website trouble: put it in question, then "{cart_link_line(voice, sent, wa)}" A yes: {link_yes}.
+   - Anything else, no reason, or a no again: "{CART_NOT_NOW}" mark_outcome "not_interested" with not_interested_reason in their words ("not given" if they would not say), end_call.
+Never argue."""
+
+    rules = [('- Nothing goes on WhatsApp from this call: never offer to send a link, a code or anything else, and never name '
+              'a discount. You cannot place the order or take payment yourself: they finish it on the website. Promise '
+              'nothing else: "maine note kar liya hai" is the most you say about anything else.')
+             if not wa else
+             ('- You cannot place the order or take payment yourself: the link (and any offer) goes on WhatsApp by itself '
               'after the lines above. Promise nothing else: "maine note kar liya hai" is the most you say about anything else.')
              if not sent else
              ('- You cannot place the order or take payment yourself: the link is on their WhatsApp already. Never say it '
@@ -1301,7 +1341,7 @@ When the system says it needs the delivery address: TAKING AN ADDRESS. After the
 
     return compose(contact=contact, voice=voice, intro=intro, details=details, details_title="CART DETAILS",
                    details_noun="cart details", replies_first=replies_first, replies_last=replies_last, flow=flow,
-                   sections=[ordering, price, *extra], rules=rules,
+                   sections=[ordering, price, no, *extra], rules=rules,
                    not_mine='not the person named, or "maine kuch cart mein nahi dala"', topic="aapke order")
 
 

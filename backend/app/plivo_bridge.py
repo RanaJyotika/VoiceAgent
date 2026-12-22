@@ -1013,7 +1013,11 @@ async def place_call(contact: dict, voice: str = GEMINI_VOICE, model: str = "", 
         log.error("plivo dial failed %s %s", r.status_code, r.text[:500])
         if "barred" in r.text.lower():   # this number's region, not the account: skip the row, not the campaign
             raise HTTPException(400, f"Plivo does not call this number's region ({to_number}).")
-        raise HTTPException(502, f"Plivo refused the call: {r.text[:300]}")
+        try:   # Plivo's own sentence ("from number ... compliance application is 'suspended'"), not its raw JSON
+            why = str(r.json().get("error") or "").strip()
+        except ValueError:
+            why = ""
+        raise HTTPException(502, f"Plivo refused the call: {why or r.text[:300]}")
 
     db.mark_calling(contact["id"])
     # Get the agent ready while the phone rings, so it can greet the moment they pick up.

@@ -217,19 +217,15 @@ def offer_for(contact: dict | None) -> dict | None:
     coupon), and never to a customer who already has this code. Shape: {title, code, max_discount, valid_until, details}."""
     if not contact:
         return None
-    from .call_types import call_type_for, offers_of, whatsapp_offer   # here, not at the top: the call types read this module
+    from .call_types import call_type_for, whatsapp_offer   # here, not at the top: the call types read this module
     if not getattr(call_type_for(contact), "offers_coupon", False):
         return None
     campaign = db.get_campaign(contact["campaign_id"]) if contact.get("campaign_id") else None
-    facts = (campaign or {}).get("facts") or {}
-    coupon = whatsapp_offer(facts)
-    if not coupon and not offers_of(facts):
-        # Owner, 26 Oct 2026: a campaign with no offer of its own (the 26 Oct cart lists) still shares the live coupon
-        # marked for calls on the Coupons page, with every customer who picked up, "not interested" too. A campaign
-        # that has offers but its WhatsApp switch off stays off.
-        coupon = _as_offer(call_coupon())
+    # Owner, 22 Dec 2026: only the campaign's own "Share a coupon on WhatsApp" switch. Off means no discount on the call
+    # and no WhatsApp message after it; the Coupons page's "offer on calls" coupon is no longer borrowed (it was since
+    # 26 Oct, and an off campaign offered the old DIWALIDILSE10 on test call 38842).
     # Owner, 27 Oct 2026: offered on every call, even to a customer who has the code already.
-    return coupon
+    return whatsapp_offer((campaign or {}).get("facts") or {})
 
 
 def _as_offer(c: dict | None) -> dict | None:
@@ -266,7 +262,7 @@ def attach(contact: dict) -> dict:
     sent = None
     try:
         from .call_types import call_type_for   # here: the call types read this module
-        if contact and call_type_for(contact).key == "abandoned_cart":
+        if contact and coupon and call_type_for(contact).key == "abandoned_cart":   # WhatsApp off: no earlier message counts
             from . import messaging   # here: messaging reads this module
             sent = messaging.sent_cart_message(contact)
     except Exception:  # noqa: BLE001

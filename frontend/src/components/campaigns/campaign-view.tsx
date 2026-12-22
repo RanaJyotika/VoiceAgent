@@ -348,6 +348,12 @@ export function CampaignView() {
         ) : (
           s?.running && state?.reason && <p className="text-[12.5px] text-muted-foreground">{state.reason}</p>
         )}
+        {/* A run that stopped on a problem (Plivo refused, budget, an error): say why, or it looks like nothing happened. */}
+        {!s?.running && state?.reason?.startsWith("paused:") && (
+          <p className="rounded-md bg-bad-soft px-3 py-2 text-[12.5px] text-bad">
+            Calling stopped: {state.reason.replace(/^paused:\s*/, "")}
+          </p>
+        )}
 
         {tab === "overview" && <OverviewTab s={s} />}
         {tab === "contacts" && camp && (
