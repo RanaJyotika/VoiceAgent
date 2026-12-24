@@ -31,7 +31,8 @@ from .call_types import (CART_LATER_QUESTION, CART_NOT_NOW, CART_WANT_QUESTION, 
                          keypad_follow_up, keypad_invite_yes,
                          KEYPAD_GIVE_UP, KEYPAD_HEARD, KEYPAD_ORDER_CONFIRMED, KEYPAD_ORDER_QUESTION, KEYPAD_PAYMENT_KEYS,
                          KEYPAD_VOICE_ASK, KEYPAD_WRONG_KEY, KEYPAD_ADDRESS_ASK, KEYPAD_NEW_ADDRESS_ASK,
-                         keypad_address_check, keypad_body, keypad_booked, keypad_cart_close, keypad_greeting,
+                         keypad_address_check, keypad_body, keypad_booked, keypad_cart_close, keypad_cod_only, keypad_confirmed_cod, keypad_confirming,
+                         keypad_greeting,
                          keypad_payment_ask, keypad_repeat, keypad_short, spoken_product,
                          ORDER_CONFIRMED_CLOSE, CallType, keypad_on, call_coupon, call_type_for, campaign_message, cart_cod_close, cart_coupon_close,
                          cart_link_close, cart_price_close, cart_sent, cart_whatsapp_on, PREPAID_NO_LINE,
@@ -646,7 +647,7 @@ _ORDER_CONFIRMED_END = re.compile(r"(confirm|कंफर्म|कन्फर�
 # so no result was recorded, the call stayed open and the silence check asked "hello ji, meri awaaz aa rahi hai?". These
 # closes (no, the link on WhatsApp, a cancellation) end the call with or without a result.
 _CLOSING_LINE = re.compile(r"(koi baat nahi|कोई बात नहीं|whats\s*app\s*(par|पर)\s*(bhej|send|भेज)|cancellation request|"
-                           r"समय देने के लिए|बुक हो गया|book ho gaya).{0,120}(" + _THANKS_ANY + r")\s*(ji|जी)?[\s.!।]*$",
+                           r"समय देने के लिए|बुक हो गया|book ho gaya|कन्फर्म हो गया|confirm ho gaya|कन्फर्म कर दिया|confirm kar diya).{0,120}(" + _THANKS_ANY + r")\s*(ji|जी)?[\s.!।]*$",
                            re.IGNORECASE)
 
 
@@ -877,8 +878,13 @@ KEYPAD_MAX_MISSES = 3
 # (the tone itself is mostly stripped from the audio, so dtmf.py could not catch it). A spoken choice waits this long
 # for a key first; a key, or more words, in that time decide instead.
 SPOKEN_KEY_GRACE_SECONDS = 1.2
+# Owner, 24 Dec 2026: silence after "अपना पूरा डिलीवरी पता बता दीजिए" (calls 39706, 39655 hung up there): asked once more
+# after this long, then the call closes with this line; the COD order stands, as "address not given", for the team.
+ADDRESS_WAIT_SECONDS = 7.0
+ADDRESS_GIVE_UP = "ठीक है जी, धन्यवाद जी।"
 _PREPAID = re.compile(r"pre\s*paid|प्री\s*पेड|online|ऑनलाइन|upi|यूपीआई", re.IGNORECASE)
 # Words that make an answer a question for the agent ("haan, kitne ka hai?"), not a choice.
+_CONFIRM_WORD = re.compile(r"confirm|कन्फर्म|कंफर्म|कनफर्म", re.IGNORECASE)
 _ASKING = re.compile(r"\?|kitn|kya|kaise|kab|kaun|kyun|kyon|price|कितन|क्या|कैसे|कब|कौन|क्यों|दाम|प्राइस", re.IGNORECASE)
 # Owner, 3 Nov 2026 (call 38828): the agent copied the keypad's lines ("एक दबाइए, नहीं चाहिए तो दो दबाइए") into its own
 # replies, again and again. Its sentences about keys are not said (sarvam_bridge.skip_sentence); after a key-3 question
@@ -888,9 +894,10 @@ _KEY_TALK = re.compile(r"दबा(इए|इये|एँ|एं|ये|ओ|न
 _ITS_QUESTION = re.compile(r"((ऑर्डर|order)\s*(करना|karna)\s*(चाहेंगे|chahenge)|prepaid|प्रीपेड|interested|इंटरेस्टेड|"
                            r"(कन्फर्म|confirm)\s*(कर|kar|है|hai)).*\?", re.IGNORECASE)
 # While the address of a COD order booked on the call is being taken (call_types BOOKING), each reply is told so.
-ADDRESS_BOOKING_NOTE = ("\n\nNOTE FROM THE CODE: the customer chose cash on delivery and is giving the delivery address for "
-                        "the order (BOOKING). Take it as TAKING AN ADDRESS says: record_address with what they said, then "
-                        "read it back once. After their yes, say exactly the BOOKING line, mark_outcome 'wants_to_order', "
+# Owner, 24 Dec 2026: no read-back: the address is taken as said and the call closes.
+ADDRESS_BOOKING_NOTE = ("\n\nNOTE FROM THE CODE: the order is cash on delivery and the customer is giving the delivery address "
+                        "(BOOKING). If this is an address, call record_address with exactly what they said, with no words "
+                        "before it, never read it back, then say exactly the BOOKING line, mark_outcome 'wants_to_order', "
                         "end_call. Never mention phone keys.")
 # The address on record is wrong, in their words ("nahi, badalna hai", "galat hai").
 _CHANGE_ADDRESS = re.compile(r"badal|change|galat|naya|nayi|dusr|doosr|बदल|गलत|नया|नई|दूसर|चेंज", re.IGNORECASE)
@@ -906,7 +913,11 @@ def keypad_choice(menu: str, words: str) -> str:
     """The key a spoken answer stands for in this keypad menu (owner, 3 Nov 2026: "haan" is 1, "nahi" is 2), or "" when
     it is not a clear choice: a question, a reason, anything else goes to the agent."""
     t = (words or "").strip()
-    if not t or heard_nothing(t) or _ASKING.search(t):
+    if not t or heard_nothing(t):
+        return ""
+    if menu == "cart" and _CONFIRM_WORD.search(t) and not _NO.search(t) and not _NOT_BUYING.search(t):
+        return "1"   # owner, 23 Dec 2026: "order confirm कर सकते हो आप?" asks for it: their yes, not a question
+    if _ASKING.search(t):
         return ""
     short = len(t.split()) <= 5
     if menu == "payment":   # 1 prepaid, 2 cash on delivery (owner, 3 Nov 2026)
@@ -1057,6 +1068,8 @@ class CallState:
     keypad_booking: bool = False        # a cart customer chose cash on delivery: the order is booked on the call
     keypad_taking_address: bool = False # ...and the agent is taking the delivery address (none on record, or wrong)
     keypad_address_ok: bool = False     # ...or they confirmed the address on record
+    address_wait: bool = False          # the code asked for the address: a wait for the answer starts once it has played
+    address_asks: int = 0               # waits for an address that ended in silence (ADDRESS_WAIT_SECONDS)
     keypad_follow_up: bool = False      # 3 was pressed: once the agent has answered, the code asks the question again
     keypad_mark: int = 0                # moves on at every key, customer turn and new wait: a pending wait is then void
     keypad_waits: int = 0               # waits that ended with no key
@@ -1541,9 +1554,40 @@ async def run_call(
                 except Exception:  # noqa: BLE001
                     log.exception("call %s: the keypad follow-up failed", call_id)   # e.g. the session reconnected meanwhile
 
+            def address_wait_starts() -> None:
+                """The address question has played: hold the line's silence checks off while they answer (owner, 24 Dec
+                2026), then ask once more, then close."""
+                state.keypad_mark += 1
+                until = max(state.speech_until, time.monotonic()) + ADDRESS_WAIT_SECONDS
+                if meta is not None:
+                    meta["keypad_until"] = until + 1.0
+                asyncio.create_task(address_no_answer(state.keypad_mark, until))
+
+            async def address_no_answer(mark: int, until: float) -> None:
+                await asyncio.sleep(max(0.0, until - time.monotonic()))
+                if (state.keypad_mark != mark or state.ended or state.outcome or state.goodbye_at is not None
+                        or state.address):
+                    return   # they started talking, or the call moved on
+                state.address_asks += 1
+                try:
+                    if state.address_asks == 1:
+                        log.info("call %s: no address %.0fs after asking; asking once more", call_id, ADDRESS_WAIT_SECONDS)
+                        state.address_wait = True
+                        await keypad_say(KEYPAD_ADDRESS_ASK)
+                    else:
+                        log.info("call %s: still no address; closing, COD order kept without an address", call_id)
+                        if meta is not None:
+                            meta["keypad_until"] = 0.0
+                        await keypad_end("wants_to_order", {"notes": "COD order confirmed on the call; address not given "
+                                                                     "(silence after asking twice)",
+                                                            "payment_preference": "COD"}, ADDRESS_GIVE_UP)
+                except Exception:  # noqa: BLE001
+                    log.exception("call %s: the address follow-up failed", call_id)
+
             async def take_address(ask: str, heard: str, spoken: bool = False) -> None:
                 """The code asks for the delivery address; the agent takes their answer (call_types BOOKING) and books."""
                 state.keypad_taking_address, state.keypad_menu = True, "address"
+                state.address_wait = state.keypad_booking   # a COD order being booked: wait for the answer
                 log.info("call %s: COD order to book; taking the delivery address on the call", call_id)
                 await keypad_say(ask, heard, spoken=spoken)
 
@@ -1585,6 +1629,20 @@ async def run_call(
                 elif menu == "invite":   # 2
                     await keypad_end("not_interested", {"not_interested_reason": f"{how} (no reason asked)"},
                                      KEYPAD_CART_NO, heard, **s)
+                elif menu == "cart" and digit == "1" and keypad_cod_only(contact):
+                    # Owner, 23 Dec 2026 (24 Dec: every keypad cart call, WhatsApp on or off): no prepaid: 1 confirms the order
+                    # on cash on delivery at once ("ठीक है जी, मैं आपका ऑर्डर ... कन्फर्म कर देती हूँ"), then the address.
+                    # Owner, 23 Dec 2026: no address check either: the address on record is used and the call closes
+                    # with "ठीक है जी, मैंने आपका ऑर्डर ... कन्फर्म कर दिया है". Only a missing address is asked for.
+                    state.keypad_yes = state.keypad_booking = True
+                    if has_address():
+                        state.keypad_address_ok = True
+                        await keypad_end("wants_to_order", {"notes": f"COD order confirmed on the call; address on record "
+                                                                     f"used, not checked ({how})",
+                                                            "payment_preference": "COD"},
+                                         keypad_confirmed_cod(), heard, **s)
+                    else:
+                        await take_address(f"{keypad_confirming(voice)} {KEYPAD_ADDRESS_ASK.removeprefix('जी, ')}", heard, **s)
                 elif menu == "cart" and digit == "1":
                     state.keypad_menu, state.keypad_yes = "payment", True   # owner: interest is not an order; how they pay next
                     await keypad_say(keypad_payment_ask(state.coupon), heard, menu=True, **s)
@@ -1885,6 +1943,9 @@ async def run_call(
                                 if state.keypad_menu_said:
                                     state.keypad_menu_said = False
                                     keypad_wait_starts()
+                                elif state.address_wait and code_turn:
+                                    state.address_wait = False
+                                    address_wait_starts()
                                 elif (state.keypad_follow_up and not code_turn and said and not said.rstrip().endswith("?")
                                       and not state.ended and not state.outcome and state.goodbye_at is None
                                       and state.ask_bye_at is None and state.language == "hi-IN"):
@@ -2157,10 +2218,10 @@ async def run_call(
             source = "taken_on_call" if state.address else "on_record" if address else "missing"
             draft_id = draft_orders.create(contact=contact, call_id=call_id, address=address, address_source=source,
                                            notes=str((state.outcome_details or {}).get("notes") or ""))
+            wants_message = False   # owner, 24 Dec 2026: a COD order confirmed on the call gets no WhatsApp link
             if draft_id:
                 state.outcome_details = {**(state.outcome_details or {}), "draft_order_id": draft_id,
                                          "payment_preference": "COD", **({"new_address": address} if state.address else {})}
-                wants_message = False
                 log.info("call %s: COD order booked as draft order %s (address %s); no WhatsApp link", call_id, draft_id,
                          source)
         # Never a WhatsApp message to a do-not-call, a wrong number, a complaint or abuse (blocks and reports would put the
@@ -2374,6 +2435,12 @@ async def handle_tool(name: str, args: dict[str, Any], state: CallState, send_ev
         state.address = parts
         state.address_refusals = 0   # a good one clears the slate; a later correction gets its own tries
         log.info("call %s: address recorded %s", state.call_id, json.dumps(parts, ensure_ascii=False))
+        if state.keypad_booking and not state.call_type.takes_address:
+            # Owner, 24 Dec 2026: a keypad cart COD order takes the address once, with no read-back, and closes.
+            contact = (ACTIVE.get(state.call_id) or {}).get("contact") or {}
+            return {"status": "recorded", "next": "Do not read it back and ask nothing more. Say only this, nothing before "
+                    f"or after it: '{keypad_booked(contact)}' Then mark_outcome 'wants_to_order' with notes 'COD order "
+                    "confirmed, address taken on the call', then end_call."}
         if read_back_confirmed(state, parts):
             # Call 253: the agent read it back, got "ji haan ji", and only then wrote it down. A second read-back is a
             # second confirmation the customer has to sit through.

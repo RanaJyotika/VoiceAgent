@@ -178,7 +178,8 @@ ORDER_CONFIRMED_CLOSE = "ji, aapka order confirm ho gaya hai. dhanyavaad ji."
 # Keypad options (owner, 2 Nov 2026, the owner's script): on a campaign that has them switched on (Sarvam phone calls
 # only) the call opens with them, said by the code (keypad_greeting); live_bridge acts on the keys.
 # Order calls: 1 confirms and closes (the address is asked only when MISSING); 2 asks again (1 cancels, 2 goes back).
-# Cart calls: 1 asks cash on delivery (1) or prepaid (2), then the link (and coupon) goes on WhatsApp; 2 closes.
+# Cart calls (owner, 24 Dec 2026): 1 confirms the order on cash on delivery at once, no payment question (keypad_cod_only);
+# the address on record is used, a missing one is asked for once and taken with no read-back; 2 closes.
 # Both: 3 hands the call to the agent for their question, 0 repeats; three misses (0, a wrong key, no key) end the call.
 # Owner, 3 Nov 2026 (call 38825): a spoken "haan" / "nahi" (and COD / prepaid) counts as the key (live_bridge
 # keypad_choice), each line is said once, a repeat is the question alone (keypad_short), and every close hangs up.
@@ -200,6 +201,12 @@ KEYPAD_ORDER_KEYS = ("इसे कन्फर्म करने के लि
                      "और दोबारा सुनने के लिए, ज़ीरो दबाइए।")
 KEYPAD_CART_KEYS = ("ऑर्डर करना हो, तो एक दबाइए। नहीं चाहिए, तो दो दबाइए। कोई सवाल हो, तो तीन दबाइए। "
                     "और दोबारा सुनने के लिए, ज़ीरो दबाइए।")
+# Owner, 23 Dec 2026, and 24 Dec 2026 for every keypad cart call (WhatsApp on or off): no prepaid on the call, so 1
+# confirms the order on cash on delivery at once (keypad_cod_only): "ठीक है जी, मैंने आपका ऑर्डर ... कन्फर्म कर दिया है" and
+# the call ends; no payment question, no address check (the address on record is used; only a missing one is asked for).
+KEYPAD_CART_CONFIRM_KEYS = ("ऑर्डर कन्फर्म करने के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए। कोई सवाल हो, तो तीन दबाइए। "
+                            "और दोबारा सुनने के लिए, ज़ीरो दबाइए।")
+KEYPAD_CART_CONFIRM_ASK = "क्या आपका ऑर्डर कन्फर्म कर दूँ?"
 KEYPAD_INVITE_KEYS = ("हाँ के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए। कोई सवाल हो, तो तीन दबाइए। "
                       "और दोबारा सुनने के लिए, ज़ीरो दबाइए।")
 KEYPAD_SAY_IT = "आप चाहें तो, बोलकर भी बता सकते हैं।"
@@ -294,6 +301,8 @@ def keypad_follow_up(contact: dict, call_type_key: str, facts: dict | None = Non
     if call_type_key in OFFER_TYPES:
         _, ask = _offer_question(contact, call_type_key, facts)
         return f"तो, {ask} हाँ के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए।"
+    if call_type_key == "abandoned_cart" and keypad_cod_only(contact):
+        return f"तो, {KEYPAD_CART_CONFIRM_ASK} ऑर्डर कन्फर्म करने के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए।"
     return KEYPAD_FOLLOW_UP["cart" if call_type_key == "abandoned_cart" else "order"]
 
 
@@ -317,9 +326,27 @@ def _rupees_said(amount) -> str:
 
 
 def keypad_booked(contact: dict) -> str:
-    """The close once the address is confirmed: the order is booked (a draft for the team, draft_orders), the call ends."""
+    """The close once the address is confirmed: the order is booked (a draft for the team, draft_orders), the call ends.
+    Owner, 23 Dec 2026: "maine confirm kar diya hai": said as confirmed (it was "बुक हो गया है")."""
     amount = _rupees_said(contact.get("amount"))
-    return f"आपका {amount + ' का ' if amount else ''}ऑर्डर कैश ऑन डिलीवरी पर बुक हो गया है। धन्यवाद जी।"
+    return f"आपका {amount + ' का ' if amount else ''}ऑर्डर कैश ऑन डिलीवरी पर कन्फर्म हो गया है। धन्यवाद जी।"
+
+
+def keypad_cod_only(contact: dict | None) -> bool:
+    """A keypad cart call: 1 confirms the order on cash on delivery, no prepaid question. Owner, 23 Dec 2026 (campaigns
+    with WhatsApp off), then 24 Dec 2026 for every keypad cart call: two questions in a row (payment, then the address)
+    made customers hang up."""
+    return True
+
+
+def keypad_confirmed_cod() -> str:
+    """keypad_cod_only, 1 with an address on record: the close at once, no address check (owner, 23 Dec 2026)."""
+    return "ठीक है जी, मैंने आपका ऑर्डर कैश ऑन डिलीवरी पर कन्फर्म कर दिया है। धन्यवाद जी।"
+
+
+def keypad_confirming(voice: str) -> str:
+    """Said at once on 1 when keypad_cod_only, before the address (owner's words, 23 Dec 2026)."""
+    return f"ठीक है जी, मैं आपका ऑर्डर कैश ऑन डिलीवरी पर कन्फर्म कर {'देती' if forms(voice)['rahi'] == 'rahi' else 'देता'} हूँ।"
 
 
 def _product_said(contact: dict) -> str:
@@ -343,6 +370,8 @@ def keypad_body(contact: dict, call_type_key: str, facts: dict | None = None) ->
     product = _product_said(contact)
     if call_type_key == "abandoned_cart":
         what = f"आपने हमारी वेबसाइट पर {product} कार्ट में रखा था।" if product else "आपने हमारी वेबसाइट पर कुछ कार्ट में रखा था।"
+        if keypad_cod_only(contact):
+            return f"{what} {KEYPAD_CART_CONFIRM_ASK} {KEYPAD_CART_CONFIRM_KEYS}"
         return f"{what} क्या आप इसे ऑर्डर करना चाहेंगे? {KEYPAD_CART_KEYS}"
     what = f"आपने {product} का ऑर्डर किया है।" if product else "आपने हमारी वेबसाइट पर ऑर्डर किया है।"
     return f"{what} {KEYPAD_ORDER_KEYS}"
@@ -372,6 +401,9 @@ def keypad_short(contact: dict, call_type_key: str, facts: dict | None = None) -
         _, ask = _offer_question(contact, call_type_key, facts)
         return f"जी, {ask} हाँ के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए। {KEYPAD_SAY_IT}"
     product = _product_said(contact)
+    if call_type_key == "abandoned_cart" and keypad_cod_only(contact):
+        return (f"जी, क्या {product + ' का ' if product else 'आपका '}ऑर्डर कन्फर्म कर दूँ? "
+                f"ऑर्डर कन्फर्म करने के लिए, एक दबाइए। नहीं चाहिए, तो दो दबाइए। {KEYPAD_SAY_IT}")
     if call_type_key == "abandoned_cart":
         return (f"जी, क्या आप {product + ' ' if product else ''}ऑर्डर करना चाहेंगे? "
                 f"ऑर्डर करना हो, तो एक दबाइए। नहीं चाहिए, तो दो दबाइए। {KEYPAD_SAY_IT}")
@@ -1325,6 +1357,10 @@ Never argue."""
              ('- You cannot place the order or take payment yourself: the link is on their WhatsApp already. Never say it '
               'goes now. Promise nothing else: "maine note kar liya hai" is the most you say about anything else.')]
     if keypad_on(contact, facts or {}):
+        # Owner, 23-24 Dec 2026: 1 confirms the order on cash on delivery here (keypad_cod_only), WhatsApp on or off.
+        rules[0] = re.sub(r"You cannot place the order or take payment yourself: [^.]*\.",
+                          lambda _: "You take no payment. An order is confirmed on the call only as BOOKING says "
+                                    "(cash on delivery); never say it is confirmed before that.", rules[0])
         rules.append(keypad_rule("abandoned_cart"))
         # The opening is the code's (keypad_greeting): it asks "क्या आप इसे ऑर्डर करना चाहेंगे?" and gives the keys.
         step1 = (f'1. The greeting has been said for you: "{keypad_greeting(contact, voice)}" A spoken answer to it is their '
@@ -1334,8 +1370,9 @@ Never argue."""
         # when the system asks for it.
         flow = flow.replace("Never take an order, an address or a payment on the call,",
                             "Never take a payment on the call; an order and an address only as BOOKING says;")
-        extra = [TAKING_AN_ADDRESS, f"""BOOKING (the customer chose cash on delivery; the system books the order)
-When the system says it needs the delivery address: TAKING AN ADDRESS. After their yes to the read-back, say exactly "{keypad_booked(contact)}" then mark_outcome "wants_to_order" with notes "COD order booked, address taken on the call", end_call. Never say it is booked before that yes."""]
+        # Owner, 24 Dec 2026: keep the call short: the address is taken once, never read back.
+        extra = [f"""BOOKING (the customer pressed 1: the order is cash on delivery; the system books it)
+When the system has asked for the delivery address, their answer is the address. Whatever they say is the address: never ask for a missing part and never read it back. Call record_address with exactly what they said (no words before it), then say exactly "{keypad_booked(contact)}" then mark_outcome "wants_to_order" with notes "COD order confirmed, address taken on the call", end_call. A question instead of an address: answer it in one short sentence, then "ji, apna poora delivery address bata dijiye." """]
     else:
         extra = []
 
