@@ -38,7 +38,7 @@ function Kpi({ label, value, note }: { label: string; value: number | undefined;
  *  The Store orders campaign has its own page and is left out, as before. */
 export function CampaignList() {
   const router = useRouter();
-  const { data, error } = usePoll<Board>("/api/campaigns/board", 5_000);
+  const { data, error } = usePoll<Board>("/api/campaigns/board", 10_000);
   const types = useCallTypes();
   const [tab, setTab] = useState<(typeof TABS)[number]>("all");
 

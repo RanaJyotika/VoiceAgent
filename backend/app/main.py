@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import (catalog, coupons, db, draft_orders, drive_sync, messaging, mongo_sync, orders_view, readable, recordings, sales,
                shopify, store_orders)
@@ -54,6 +55,24 @@ logging.getLogger("uvicorn.access").addFilter(_QuietPolling())
 
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="Voice Agent MVP")
+
+
+class _GzipData:
+    """Compresses the dashboard's data and pages (JSON is ~10x smaller), so a big list is quick over the phone tunnel
+    too (owner, 24 Dec 2026: pages were slow). Recordings and downloads are left as they are: a recording is already
+    compressed and the player asks for parts of it."""
+    def __init__(self, app) -> None:
+        self.app, self.gzip = app, GZipMiddleware(app, minimum_size=1000, compresslevel=5)
+
+    async def __call__(self, scope, receive, send) -> None:
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if path and not (path.endswith(("/recording", "/recordings", "/export")) or path.startswith("/plivo")):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(_GzipData)
 db.init_db()
 shopify.init_tables()
 orders_view.init_tables()
@@ -222,8 +241,10 @@ async def remove_campaign(campaign_id: int) -> dict:
 # --- contacts ------------------------------------------------------------------------------------------
 
 @app.get("/api/contacts")
-async def contacts(campaign_id: int | None = None) -> list[dict]:
-    return db.list_contacts(campaign_id)
+def contacts(campaign_id: int | None = None, light: bool = False) -> list[dict]:
+    """light: the dashboard's tables (the sheet's columns cut to the email: a campaign's list was 100 MB). A plain def:
+    FastAPI runs it on a worker thread, so a big list never holds up the live calls' audio."""
+    return db.list_contacts(campaign_id, light)
 
 
 @app.get("/api/contacts/search")
@@ -623,6 +644,14 @@ class _Pages(StaticFiles):
             # JSON like every other API error, not with the dashboard's HTML 404 page.
             return JSONResponse({"detail": "Not Found: restart the server (run.bat / run_phone.bat) to load the latest code."},
                                 status_code=404)
+        name = rel.rsplit("/", 1)[-1]
+        if name.startswith("__next.") and name.endswith(".txt") and "/" not in name[7:] and name.count(".") > 2:
+            # Owner, 24 Dec 2026 (pages slow): on a click, Next asks for "campaigns/__next.campaigns.__PAGE__.txt"; the
+            # build wrote "campaigns/__next.campaigns/__PAGE__.txt". The 404 made every click reload the whole site.
+            folder = rel[: len(rel) - len(name)]
+            nested = folder + "__next." + "/".join(name[7:-4].split(".")) + ".txt"
+            if (FRONTEND / nested).is_file():
+                path = nested
         resp = await super().get_response(path, scope)
         if not rel.startswith("_next/"):
             resp.headers["Cache-Control"] = "no-cache"

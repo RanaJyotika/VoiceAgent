@@ -1,5 +1,6 @@
 """SQLite storage for contacts (uploaded from Excel) and call records."""
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 import math
@@ -92,6 +93,9 @@ def init_db() -> None:
             "start_at": "TEXT",                # Indian-time ISO when a scheduled campaign starts calling by itself (campaign.py)
             "start_note": "TEXT",              # what happened to the last scheduled start: started, not started and why, missed
         })
+        # A campaign's contacts by status (owner, 24 Dec 2026: the Campaigns page took 3 s a refresh, every count
+        # scanning all 52,000 contacts; 0.09 s with this). After _add_columns: older databases get campaign_id there.
+        conn.execute("CREATE INDEX IF NOT EXISTS contacts_campaign ON contacts (campaign_id, status)")
         # A server restart mid-campaign must not leave contacts stuck on "calling".
         conn.execute("UPDATE contacts SET status='pending' WHERE status='calling'")
         # Contacts from before campaigns existed go into one campaign of their own call type, so
@@ -181,8 +185,26 @@ def _json(value, default):
         return default
 
 
-def list_contacts(campaign_id: int | None = None) -> list[dict]:
-    """Contacts with a summary of their latest call (for the call list), one campaign or all."""
+_EMAIL_KEY = re.compile(r"e-?mail", re.IGNORECASE)
+
+
+def email_only(extra) -> dict:
+    """A contact's sheet columns cut down to the email one, all the dashboard's tables show of them (format.sheetEmail).
+    Owner, 24 Dec 2026: the full columns made a campaign's list 100 MB (6.6 KB a contact) and froze the page."""
+    cols = _json(extra, {}) if isinstance(extra, str) else (extra or {})
+    if not isinstance(cols, dict):
+        return {}
+    for key, v in cols.items():
+        label = str(v.get("label") or key) if isinstance(v, dict) else str(key)
+        value = str(v.get("value") or "") if isinstance(v, dict) else str(v or "")
+        if _EMAIL_KEY.search(f"{key} {label}") and "@" in value:
+            return {key: v}
+    return {}
+
+
+def list_contacts(campaign_id: int | None = None, light: bool = False) -> list[dict]:
+    """Contacts with a summary of their latest call (for the call list), one campaign or all. light: the sheet's own
+    columns cut to the email (email_only), for the dashboard's tables."""
     where, args = ("WHERE k.campaign_id = ?", (campaign_id,)) if campaign_id else ("", ())
     with connect() as conn:
         rows = conn.execute(
@@ -194,7 +216,7 @@ def list_contacts(campaign_id: int | None = None) -> list[dict]:
         for r in rows:
             d = dict(r)
             d["last_details"] = _json(d["last_details"], {})
-            d["extra"] = _json(d.get("extra"), {})
+            d["extra"] = email_only(d.get("extra")) if light else _json(d.get("extra"), {})
             out.append(d)
         return out
 
@@ -444,6 +466,7 @@ def callbacks(campaign_id: int | None = None) -> list[dict]:
                 d["last_details"] = json.loads(d["last_details"]) if d["last_details"] else {}
             except (TypeError, json.JSONDecodeError):
                 d["last_details"] = {}
+            d["extra"] = email_only(d.get("extra"))   # the Call back list was 47 MB with every sheet column
             out.append(d)
         return out
 
@@ -469,6 +492,7 @@ def callbacks_moved_on(since: str, limit: int = 500, campaign_id: int | None = N
         for r in rows:
             d = dict(r)
             d["last_details"] = _json(d["last_details"], {}) if d["last_details"] else {}
+            d["extra"] = email_only(d.get("extra"))
             out.append(d)
         return out
 

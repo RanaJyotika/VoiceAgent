@@ -163,7 +163,7 @@ export function CampaignForm() {
     setForm(formFrom(saved, cfg));
   }
 
-  const contacts = usePoll<ContactRow[]>(id ? `/api/contacts?campaign_id=${id}` : null, step === 3 || step === 7 ? 5_000 : 30_000);
+  const contacts = usePoll<ContactRow[]>(id ? `/api/contacts?campaign_id=${id}&light=1` : null, step === 3 || step === 7 ? 5_000 : 30_000);
   const missingFacts = (t?.facts ?? []).filter((f) => f.required && !(facts[f.key] ?? "").trim());
   const typeLocked = !!id || !!template;
   const fromStore = type === "order_confirmation"; // store orders fill order confirmations

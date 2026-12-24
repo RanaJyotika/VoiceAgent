@@ -96,7 +96,7 @@ export function CallbackList() {
 export function CallbackBoard({ campaignId }: { campaignId?: number }) {
   const { toast, confirm } = useFeedback();
   const cfg = useConfig();
-  const { data, error, reload, updatedAt } = usePoll<Data>(campaignId ? `/api/callbacks?campaign_id=${campaignId}` : "/api/callbacks", 5_000);
+  const { data, error, reload, updatedAt } = usePoll<Data>(campaignId ? `/api/callbacks?campaign_id=${campaignId}` : "/api/callbacks", 15_000);
   const line = usePoll<PhoneLine>("/api/plivo/status", 60_000).data;
   const [show, setShow] = useState<"waiting" | CallbackState>("waiting");
   const [times, setTimes] = useState<Record<number, string>>({}); // a time typed but not set yet

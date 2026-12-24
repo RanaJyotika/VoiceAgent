@@ -113,14 +113,15 @@ export function CampaignView() {
   const campPoll = usePoll<Campaign>(id ? `/api/campaigns/${id}` : null, 10_000);
   const statsPoll = usePoll<Stats>(id ? `/api/campaigns/${id}/stats` : null, 5_000);
   const statePoll = usePoll<CampaignState>(id ? `/api/campaign?campaign_id=${id}` : null, 5_000);
-  const contactsPoll = usePoll<ContactRow[]>(id ? `/api/contacts?campaign_id=${id}` : null, tab === "contacts" ? 5_000 : 30_000);
+  // Owner, 24 Dec 2026 (slow pages): the list (14,000+ contacts) only on its own tab, light rows, every 15 s.
+  const contactsPoll = usePoll<ContactRow[]>(id && tab === "contacts" ? `/api/contacts?campaign_id=${id}&light=1` : null, 15_000);
 
   const camp = campPoll.data;
   const s = statsPoll.data;
   const state = statePoll.data?.campaign_id === id ? statePoll.data : null;
   const type = types?.find((t) => t.key === camp?.call_type);
   // On the Call back tab: no answer, busy, dropped and call later, still waiting for another call.
-  const waitingBack = (contactsPoll.data ?? []).filter((c) => CALLBACK_STATUSES.includes(c.status)).length;
+  const waitingBack = s ? s.retry_waiting + s.out_of_tries : 0; // every CALLBACK_STATUSES contact, from the stats
   const refresh = () => {
     campPoll.reload();
     statsPoll.reload();

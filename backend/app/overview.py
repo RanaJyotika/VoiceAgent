@@ -198,7 +198,7 @@ STATS_DAYS = 60                              # the calls-per-day chart covers at
 
 
 @router.get("/api/campaigns/{campaign_id}/stats")
-async def campaign_stats(campaign_id: int) -> dict:
+def campaign_stats(campaign_id: int) -> dict:
     """One campaign's page, Overview tab: its list from audience to converted (per contact, as the Campaigns page counts
     them), what it cost, calls per day, and how many contacts each result has."""
     c = db.get_campaign(campaign_id)
@@ -278,7 +278,7 @@ async def campaign_stats(campaign_id: int) -> dict:
 
 
 @router.get("/api/campaigns/board")
-async def campaigns_board() -> dict:
+def campaigns_board() -> dict:
     """The new dashboard's Campaigns page. The Store orders campaign has its own page and is left out, as before."""
     camps = [c for c in db.list_campaigns() if c.get("source") != "store"]
     costs: dict[int, list[float]] = {}
@@ -321,7 +321,7 @@ async def campaigns_board() -> dict:
 
 
 @router.get("/api/overview")
-async def overview(range: str = "today", day_from: str = "", day_to: str = "", campaign_id: int = 0) -> dict:  # noqa: A002
+def overview(range: str = "today", day_from: str = "", day_to: str = "", campaign_id: int = 0) -> dict:  # noqa: A002
     start, end, bucket = _window(range, day_from, day_to)
     prev_start = start - (end - start)
     camp = campaign_id or None

@@ -461,7 +461,7 @@ def _callback_state(c: dict, now: str, ringers: dict) -> None:
 
 
 @router.get("/api/callbacks")
-async def list_callbacks(campaign_id: int = 0) -> dict:
+def list_callbacks(campaign_id: int = 0) -> dict:
     """Everyone waiting for another call, with when and whether anything will ring them; plus the call-backs of the
     last 30 days that were rung again (done) or are on the line now. campaign_id: only that campaign's (its Call back tab)."""
     from . import autodial
